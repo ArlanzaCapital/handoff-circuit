@@ -1,0 +1,141 @@
+name: Simulated harness
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  simulated-harness:
+    name: Simulated harness (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.12.0'
+          package-manager-cache: false
+
+      - name: Record Node.js version
+        run: node --version
+
+      - name: Record Git version
+        run: git --version
+
+      - name: Run complete simulated campaign
+        shell: pwsh
+        run: |
+          @'
+          const fs = require('node:fs');
+          const os = require('node:os');
+          const path = require('node:path');
+          const crypto = require('node:crypto');
+          const { spawnSync } = require('node:child_process');
+
+          function report(root, status) {
+            const dir = path.join(root, 'evidencias');
+            const bytes = fs.readFileSync(path.join(dir, 'resultados.json'));
+            const r = JSON.parse(bytes);
+            if (r.codigo !== status) throw new Error('Código incongruente');
+            const read = (file) => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+            const lines = (file) => fs.readFileSync(path.join(dir, file), 'utf8').trimEnd().split('\n').map((l) => JSON.parse(l));
+            const optional = (fn) => { try { return fn(); } catch { return null; } };
+            const ctrl = (id) => r.controles.find((c) => c.nombre === id);
+            const equal = (a, b) => a != null && b != null && a === b;
+            const digest = (s) => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
+            const cacheDir = 'evidencias/A2-CACHE/';
+            const cache = r.casos.find((c) => c.id === 'A2-CACHE');
+            const cacheEvidence = optional(() => {
+              const s = lines(cacheDir + 'invocaciones.jsonl').find((l) => l.kind === 'sonda-cache');
+              const pair = cache.noMutacion.pares.find((p) => p.fase === 'tests (1)');
+              const result = fs.readFileSync(path.join(dir, cacheDir, 'resultado.md'), 'utf8');
+              return {
+                tamanoIgual: equal(s.bytesAntes, s.bytesDespues),
+                mtimeIgual: equal(s.mtimeAntes, s.mtimeDespues),
+                contenidoDistinto: digest(s.contenidoAntes) && digest(s.contenidoDespues) && s.contenidoAntes !== s.contenidoDespues,
+                lecturaSinReinsercionVacia: s.sinReinsercion === '',
+                indiceIntacto: digest(s.indiceAntes) && equal(s.indiceAntes, s.indiceDespues) &&
+                  pair.iguales === true && equal(pair.antes.indiceSha256, s.indiceDespues),
+                stopSobreReadme: cache.estado === 'STOP' && cache.codigo === 2 &&
+                  /^- \*\*Motivo:\*\*[^\r\n]*README\.md/m.test(result),
+                conforme: cache.ok === true,
+              };
+            });
+            const closure = (id) => {
+              const control = ctrl(id);
+              const o = control?.observacion;
+              return {
+                conforme: control?.ok ?? null,
+                timeout: o?.timeout ?? null,
+                terminacionSolicitada: o?.cancelacion?.senalSolicitada ?? null,
+                cierreHijoObservado: o ? Number.isInteger(o.codigo) || Boolean(o.senal) : null,
+                cierreDescendientesNoAcreditado: o?.cierreDescendientes === 'NO_ACREDITADO',
+              };
+            };
+            const rejects = (id, caso) => optional(() => {
+              const e = read(id + '/evidencias/' + caso + '/rechazo-integrado.json');
+              return { conforme: e.cumple === true, salida92: e.codigoReferencia === 92, sinDelegacion: e.delegacionDenegada === false };
+            });
+            const resolution = optional(() => {
+              const p = read(cacheDir + 'proceso.json');
+              const native = lines(cacheDir + 'lanzamientos.jsonl').filter((e) => e.origen === 'orquestador' && e.objetivo === 'git' && e.decision === 'admitido');
+              return {
+                gitAbsoluto: path.isAbsolute(p.git),
+                gitCanonico: equal(path.normalize(p.git), path.normalize(fs.realpathSync.native(p.git))),
+                gitIdentidadSHA256: digest(r.gitSha256) ? r.gitSha256 : null,
+                llamadasGitConciliadas: cache.lanzamientos.estado === 'CONCILIADA' ? native.length : null,
+                temporalCanonico: equal(path.normalize(root), path.normalize(fs.realpathSync.native(root))),
+                temporalConSegmentoTipo83: root.split(/[\\/]/).some((part) => /~[0-9]+(?:\.|$)/i.test(part)),
+                alias83NativoEjercitado: null,
+                controlManifiestosIncluyeAliasSintetico: ctrl('manifiestos')?.ok ?? null,
+              };
+            });
+            const pairs = r.casos.flatMap((c) => c.noMutacion?.estado === 'ACREDITADA' ?
+              c.noMutacion.pares.filter((p) => p.fase !== 'registro_candidato' && p.iguales === true) : []);
+            console.log(JSON.stringify({
+              resultadoSHA256: crypto.createHash('sha256').update(bytes).digest('hex'),
+              salida: status,
+              escenarios: { conformes: r.casos.filter((c) => c.ok === true).length, seleccionados: r.seleccion.length },
+              controles: { conformes: r.controles.filter((c) => c.ok === true).length, registrados: r.controles.length },
+              duracionMs: Number.isFinite(r.recursos?.duracionMs) ? Math.round(r.recursos.duracionMs) : null,
+              cache: cacheEvidence, paresNoMutacion: pairs.length,
+              dryRun: optional(() => {
+                const d = read('dry-run/evidencias/A1-01/dry-run.json');
+                return { conforme: d.cumple === true, integridad: d.integridad === true };
+              }),
+              rechazoPreparacion: rejects('rechazo-preparacion', 'A2-07'),
+              rechazoTests: rejects('rechazo-tests', 'A2-01'),
+              timeout: closure('timeout'), cancelacion: closure('interrupcion'), resolucion: resolution,
+            }, null, 2));
+          }
+
+          const temp = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'hc-ci-'));
+          const campaign = spawnSync(process.execPath, ['pruebas/simulados/ejecutar-pruebas.mjs'], {
+            env: { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp },
+            stdio: 'ignore',
+          });
+          const status = campaign.status ?? (campaign.signal ? 128 + (os.constants.signals[campaign.signal] ?? 0) : 1);
+          try {
+            const runs = fs.readdirSync(temp, { withFileTypes: true })
+              .filter((e) => e.isDirectory() && /^hc-simulados-[A-Za-z0-9]{6}$/.test(e.name));
+            if (runs.length !== 1) throw new Error('Campaña sin expediente único');
+            report(path.join(temp, runs[0].name), status);
+          } catch {
+            console.error('Evidencias saneadas no disponibles para esta campaña.');
+          }
+          process.exitCode = status;
+          '@ | node
