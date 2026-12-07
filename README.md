@@ -1,9 +1,6 @@
 <h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/handoffcircuit-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="assets/brand/handoffcircuit-light.svg">
-    <img alt="HandoffCircuit" src="assets/brand/handoffcircuit-light.svg" width="480">
-  </picture>
+  <img src="assets/brand/handoffcircuit-dark.svg#gh-dark-mode-only" alt="HandoffCircuit" width="480">
+  <img src="assets/brand/handoffcircuit-light.svg#gh-light-mode-only" alt="HandoffCircuit" width="480">
 </h1>
 
 **Let AI write the code. Keep the workflow deterministic.**
