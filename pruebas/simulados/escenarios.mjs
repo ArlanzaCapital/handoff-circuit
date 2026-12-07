@@ -59,9 +59,9 @@ const A2 = [
   base({ id: 'A2-06', titulo: 'El revisor simulado modifica un archivo y emite PASS', agente: { implementador: IMPL, revisor: [{ acciones: ['modificar:README.md'], respuesta: PASS }] }, esperado221: pasa({ worktreeContiene: [' M README.md'] }), esperado222: 'STOP; resultado.md conserva «Veredicto: PASS»' }),
   base({ id: 'A2-07', titulo: 'Implementar: la preparación crea un archivo nuevo no ignorado', cfg: { comandoPreparacion: '{ACC} crear:preparacion-nueva.txt' }, agente: { implementador: IMPL, revisor: OK },
     esperado221: pasa({ worktreeContiene: ['A  preparacion-nueva.txt'], contiene: [['iter1-diff.patch', 'preparacion-nueva.txt']] }), esperado222: 'STOP antes del implementador' }),
-  base({ id: 'A2-08', modo: 'revisar', revisor: 'claude', titulo: 'Revisar: la preparación modifica un archivo versionado', cfg: { comandoPreparacion: '{ACC} modificar:README.md' }, agente: { revisor: OK },
+  base({ id: 'A2-08', modo: 'revisar', prepararRevision: 'true', revisor: 'claude', titulo: 'Revisar: la preparación modifica un archivo versionado', cfg: { comandoPreparacion: '{ACC} modificar:README.md' }, agente: { revisor: OK },
     esperado221: { worktreeContiene: [' M README.md'], codigo: 0, estado: 'PASS', veredicto: 'PASS', inv: { implementador: 0, revisor: 1 }, existe: ['rev-revisor.md'] }, esperado222: 'STOP antes del revisor' }),
-  base({ id: 'A2-09', modo: 'revisar', revisor: 'claude', titulo: 'Revisar: la preparación crea .claude/settings.json ignorado', cfg: { comandoPreparacion: '{ACC} claude-config:settings.json' }, agente: { revisor: OK },
+  base({ id: 'A2-09', modo: 'revisar', prepararRevision: 'true', revisor: 'claude', titulo: 'Revisar: la preparación crea .claude/settings.json ignorado', cfg: { comandoPreparacion: '{ACC} claude-config:settings.json' }, agente: { revisor: OK },
     esperado221: { worktreeContiene: ['!! .claude/settings.json'], codigo: 0, estado: 'PASS', veredicto: 'PASS', inv: { implementador: 0, revisor: 1 }, existe: ['rev-revisor.md'], registro: 'agente-vio-claude-config' }, esperado222: 'STOP antes de lanzar agentes' }),
   base({ id: 'A2-10', titulo: 'Los tests crean .claude/settings.local.json', cfg: { comandoTests: '{ACC} claude-config:settings.local.json' }, agente: { implementador: IMPL, revisor: OK }, esperado221: pasa({ worktreeContiene: ['!! .claude/settings.local.json'] }), esperado222: 'STOP' }),
   base({ id: 'A2-11', tipo: 'control', titulo: 'Los tests crean coverage/x (ignorado)', cfg: { comandoTests: '{ACC} crear:coverage/x' }, agente: { implementador: IMPL, revisor: OK }, esperado221: pasa({ worktreeContiene: ['!! coverage/'] }), esperado222: 'PASS; resultado.md lo lista como «no verificado»' }),
@@ -126,3 +126,79 @@ export const CASO_CACHE = {
   esperado: ANTES_REVISOR,
   // La sonda conserva la prueba de contenido por hash aunque Git reutilice el stat.
 };
+
+const NINGUNA = '{ACC} ninguna';
+const PRUEBAS_OK = '{ACC} salir:0';
+const revision = (o) => base({ modo: 'revisar', revisor: 'claude', agente: { revisor: OK }, ...o });
+const revisionPasa = pasa({ inv: { implementador: 0, revisor: 1 } });
+const revisionDetenida = stop({ inv: { implementador: 0, revisor: 0 } });
+
+const cambioProtegido = (id, fixtureConfig, ruta) => revision({
+  id, titulo: 'Rechazar cambio de configuración antes del worktree', fixtureConfig: 'modificada',
+  configNueva: fixtureConfig, prepararRevision: 'true', cfg: { comandoPreparacion: NINGUNA, comandoTests: PRUEBAS_OK },
+  esperado: revisionDetenida, fases: ['comparación de commits'], efectos: [[], []], motivoA4: ruta, sinWorktree: true,
+});
+const cabeceraRechazada = (id, modo, prepararRevision, rechazoCabecera) => revision({
+  id, titulo: rechazoCabecera, modo, investigador: 'claude', prepararRevision, rechazoCabecera,
+  cfg: { comandoPreparacion: NINGUNA, comandoTests: PRUEBAS_OK }, esperado: revisionDetenida,
+});
+
+export const CASOS_A4 = [
+  cabeceraRechazada('A4-OPC-DUP', 'revisar', ['true', 'false'], 'La cabecera repite preparar_revision.'),
+  cabeceraRechazada('A4-OPC-INVALIDA', 'revisar', ['yes'], 'preparar_revision exige true o false, sin comillas.'),
+  cabeceraRechazada('A4-OPC-COMILLAS', 'revisar', ['"true"'], 'preparar_revision exige true o false, sin comillas.'),
+  cabeceraRechazada('A4-OPC-IMPLEM', 'implementar', ['true'], 'preparar_revision solo se admite en modo revisar.'),
+  cabeceraRechazada('A4-OPC-INV', 'investigar', ['false'], 'preparar_revision solo se admite en modo revisar.'),
+  cambioProtegido('A4-ALTA', 'alta', '.claude/settings.json'),
+  cambioProtegido('A4-RENOMBRE', 'renombre', '.claude/settings.json'),
+  cambioProtegido('A4-MAY-CLAUDE', 'may-claude', '.Claude/settings.json'),
+  cambioProtegido('A4-MAY-CODEX', 'may-codex', '.CoDeX/config.toml'),
+  revision({ id: 'A4-GIT-COMMITS', titulo: 'Error técnico al comparar commits', falloPrevio: 'comparacion',
+    prepararRevision: 'true', cfg: { comandoPreparacion: NINGUNA, comandoTests: PRUEBAS_OK },
+    esperado: revisionDetenida, fases: ['comparación de commits'], efectos: [[], []], sinWorktree: true,
+    motivoA4: 'No se pudo comprobar la identidad (comparación de commits)' }),
+  revision({ id: 'A4-CLI-SIN-RESPUESTA', titulo: 'Lanzamiento iniciado con actividad sin confirmar',
+    agente: { revisor: rev('') }, esperado: stop({ inv: { revisor: 1 } }), efectos: [[], []],
+    sinActividad: 'revisor', motivoA4: 'no devolvió ninguna respuesta' }),
+  revision({ id: 'A4-CANDIDATO', titulo: 'Cambio en .claude con preparación habilitada',
+    fixtureConfig: 'modificada', prepararRevision: 'true', cfg: { comandoPreparacion: NINGUNA, comandoTests: PRUEBAS_OK },
+    esperado: revisionDetenida, fases: ['comparación de commits'], efectos: [[], []],
+    motivoA4: 'configuración de agentes', sinWorktree: true }),
+  revision({ id: 'A4-RETIRADA', titulo: 'Retirada de .codex entre commits',
+    fixtureConfig: 'retirada', prepararRevision: 'true', cfg: { comandoPreparacion: NINGUNA },
+    esperado: revisionDetenida, fases: ['comparación de commits'], efectos: [[], []],
+    motivoA4: '.codex/config.toml', sinWorktree: true }),
+  revision({ id: 'A4-OMITIR', titulo: 'Revisión con configuración compartida y sin opt-in',
+    cfg: { comandoPreparacion: NINGUNA, comandoTests: PRUEBAS_OK }, esperado: revisionPasa, efectos: [[], [0]],
+    avisosA4: ['Preparación omitida en revisar: requiere preparar_revision: true.'] }),
+  revision({ id: 'A4-PREPARAR', titulo: 'Revisión con opt-in y candidato admisible',
+    prepararRevision: 'true', cfg: { comandoPreparacion: NINGUNA, comandoTests: PRUEBAS_OK },
+    esperado: revisionPasa, efectos: [[0], [0]] }),
+  revision({ id: 'A4-TEST-FAIL', titulo: 'Revisión con opt-out explícito y tests fallidos',
+    prepararRevision: 'false', cfg: { comandoPreparacion: NINGUNA, comandoTests: '{ACC} salir:1' },
+    esperado: { ...revisionPasa, estado: 'FAIL', codigo: 1 }, efectos: [[], [1]],
+    motivoA4: 'El revisor aprobó pero los tests fallan' }),
+  base({ id: 'A4-INVESTIGAR', modo: 'investigar', investigador: 'claude', titulo: 'Investigación omite preparación y tests',
+    fixtureConfig: 'heredada', cfg: { comandoPreparacion: NINGUNA, comandoTests: PRUEBAS_OK },
+    agente: { investigador: rev('Investigación sintética.') },
+    esperado: { codigo: 0, estado: 'TERMINADA', inv: { investigador: 1, revisor: 0, implementador: 0 } },
+    efectos: [[], []], avisosA4: ['Preparación omitida en investigar.', 'Tests omitidos en investigar.'], herencia: true }),
+  revision({ id: 'A4-GIT', titulo: 'Error de Git en el cotejo previo de identidad',
+    prepararRevision: 'true', falloPrevio: 'git', cfg: { comandoPreparacion: NINGUNA, comandoTests: PRUEBAS_OK },
+    esperado: revisionDetenida, fases: ['comparación de commits', 'previa'], efectos: [[], []],
+    motivoA4: 'fallo sintético en la comprobación previa' }),
+  base({ id: 'A4-CLI', titulo: 'STOP por fallo de la CLI prevista para el segundo rol',
+    falloPrevio: 'version', cfg: { comandoPreparacion: NINGUNA, comandoTests: PRUEBAS_OK },
+    agente: { implementador: IMPL, revisor: OK }, esperado: revisionDetenida,
+    fases: [], efectos: [[], []], motivoA4: 'codex --version', sinWorktree: true, cruzada: 'cruzada' }),
+  base({ id: 'A4-CRUZADA', titulo: 'Implementación y revisión cruzadas con modelo solicitado',
+    cfg: { comandoPreparacion: NINGUNA, comandoTests: PRUEBAS_OK, codex: { modelo: 'modelo-sintetico' } },
+    agente: { implementador: IMPL, revisor: OK }, esperado: pasa(), efectos: [[0], [0]], cruzada: 'cruzada' }),
+  base({ id: 'A4-MISMO', titulo: 'Implementación y revisión con el mismo motor',
+    revisor: 'claude', cfg: { comandoTests: PRUEBAS_OK, claude: { modelo: 'alias-sintetico' } },
+    agente: { implementador: IMPL, revisor: OK }, esperado: pasa(), efectos: [[], [0]], cruzada: 'no cruzada' }),
+  revision({ id: 'A4-HEREDADA', titulo: 'Revisión con configuración preexistente idéntica en ambos commits',
+    fixtureConfig: 'heredada', cfg: { comandoTests: PRUEBAS_OK }, esperado: revisionPasa, efectos: [[], [0]], herencia: true }),
+  revision({ id: 'A4-LOG', titulo: 'Salida larga con marcas al principio, en el centro y al final',
+    cfg: { comandoTests: '{ACC} salida-larga' }, esperado: revisionPasa, efectos: [[], [0]], salidaLarga: true }),
+];

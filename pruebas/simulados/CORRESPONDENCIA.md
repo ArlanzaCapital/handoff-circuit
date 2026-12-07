@@ -56,6 +56,8 @@ Cada fila conserva el escenario, la configuración, las acciones simuladas, la r
 
 ## Comprobaciones transversales y adaptaciones
 
+- A2-08 y A2-09 declaran `preparar_revision: true` para conservar la ejecución de la preparación sobre el candidato admisible. Mantienen los comandos que causan la modificación versionada y la creación ignorada, sus efectos, la fase posterior `preparación: FALLO` y el STOP sin revisor. A2-07 conserva la preparación automática en implementar. Los demás casos mantienen su contrato.
+
 - A2-13 se evalúa en cada fila. Delimita las comprobaciones de identidad por fase y exige que el índice real, el inventario de identificadores de objetos y las referencias coincidan antes y después. El registro legítimo del candidato se mide por separado y puede modificar estos datos.
 - A2-CACHE incorpora la sonda de caché al flujo normal de implementación. El fixture conserva el tamaño y la fecha de README.md al cambiar su contenido. Configura Git para excluir el ctime y la precisión adicional del stat de ese único escenario. Una lectura de una copia del índice sin reinserción debe producir una lista vacía. La comprobación de identidad del orquestador debe identificar README.md y devolver STOP/2 antes del revisor. La sonda y el observador cotejan la misma huella del índice real.
 - La configuración, el escenario y los comandos de preparación o tests se materializan en cada repositorio sintético. Se conserva el contrato de argumentos y se sustituye la resolución por shell por una resolución directa al simulador. Los dos rechazos integrados comprueban que una entrada inerte se detecta antes de delegar y que no hay lanzamientos posteriores.

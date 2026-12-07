@@ -1,6 +1,6 @@
 # Guía de HandoffCircuit
 
-Versión del orquestador: **2.2.1** (27-10-2026) · Repositorio: [ArlanzaCapital/handoff-circuit](https://github.com/ArlanzaCapital/handoff-circuit)
+Guía del candidato A4. Consulta [VERSION](../VERSION) para la versión publicada y la [nota de migración](MIGRACION-A4.md) para los cambios pendientes. · Repositorio: [ArlanzaCapital/handoff-circuit](https://github.com/ArlanzaCapital/handoff-circuit)
 
 Esta guía explica, en lenguaje sencillo, qué es el orquestador, cómo trabaja por dentro y cómo sacarle el máximo partido. Consulta también el [`README.es.md`](../README.es.md) ([English](../README.md)); el comportamiento efectivo lo determina `orquestar.mjs` y la configuración utilizada.
 
@@ -54,8 +54,8 @@ Si desarrollas el orquestador, tendrás **dos copias del script**: el clon donde
 | Modo | Para qué | Quién trabaja | ¿Escribe algo? |
 |---|---|---|---|
 | **implementar** | Hacer un cambio pequeño y bien definido. | Implementador → tests configurados → revisor | Cambios previstos en el worktree y registro en rama `handoff/<id>`; ver límites. |
-| **revisar** | Opinar sobre un cambio que ya existe (por ejemplo, una PR). | Revisor; preparación y tests si se configuran | Rol de revisión de solo lectura; pueden ejecutarse comandos locales. |
-| **investigar** | Responder una pregunta sobre el código ("¿qué cubren estos tests?"). | Investigador; preparación si se configura | Rol de investigación de solo lectura; puede ejecutarse preparación local. |
+| **revisar** | Opinar sobre un cambio que ya existe (por ejemplo, una PR). | Revisor y tests configurados. Preparación con `preparar_revision: true` | Rol de revisión de solo lectura; pueden ejecutarse comandos locales. |
+| **investigar** | Responder una pregunta sobre el código ("¿qué cubren estos tests?"). | Investigador | Rol de investigación de solo lectura. Se omiten ambos comandos configurados de preparación y tests. |
 
 ## 6. Cómo trabaja, paso a paso (modo implementar)
 
@@ -66,7 +66,7 @@ packet y configuración aprobados por la persona (procedimiento previo)
 1. Comprobaciones previas ── algo mal ──► STOP (no se crea nada)
    │
    ▼
-2. Crea el worktree separado (rama handoff/<id>) y ejecuta la preparación configurada, si existe
+2. Crea el worktree separado (rama handoff/<id>), comprueba su identidad y ejecuta la preparación configurada, si existe
    │
    ▼
 3. IMPLEMENTADOR hace el trabajo ─────────────────────────┐
@@ -102,7 +102,9 @@ Detalles importantes:
 - **Tabla de veredictos:** la tabla fija aplica la acción a la etiqueta emitida por el revisor; el juicio sobre los criterios sigue siendo del modelo. Puedes usar tu propio vocabulario con `verdict_map` (por ejemplo `SATISFIED=pass, NOT_SATISFIED=retry, AUTHORITY_GAP=stop, INCONCLUSIVE=stop`).
 - **Ctrl+C:** una pulsación solicita una interrupción ordenada; comprueba el informe y los procesos restantes. Dos pulsaciones solicitan una salida inmediata y pueden dejar el informe incompleto.
 
-En **modo revisar**, en 2.2.1 puede ejecutarse la preparación configurada antes de comprobar los cambios de configuración de agentes (`.claude/`, `.codex/`); luego se obtiene el diff, se ejecutan los tests configurados y el revisor emite su veredicto. En **modo investigar** también puede ejecutarse preparación; el investigador responde y el estado puede ser TERMINADA o STOP.
+En **modo revisar**, se comprueban los cambios entre commits en `.claude/` y `.codex/` antes de crear el worktree del candidato. Tras comprobar el worktree, la preparación configurada se ejecuta solo con `preparar_revision: true` en la cabecera. Los tests configurados conservan su flujo normal y pueden ejecutar código del candidato aunque se omita la preparación. El campo admite `true` o `false` sin comillas, una sola vez y solo en este modo. Por defecto es `false`. El procedimiento humano de aprobación es independiente.
+
+En **modo investigar**, tras comprobar el worktree del baseline, se lanza al investigador en solo lectura. La omisión de la preparación y de los tests se registra si están configurados. El control previo de identidad puede detener la investigación antes de lanzar al agente. La configuración de agentes del baseline sigue disponible para la CLI.
 
 ## 7. Los cuatro resultados posibles
 
@@ -121,7 +123,7 @@ Código de salida del script: `0` PASS o TERMINADA · `1` FAIL · `2` STOP · `3
 
 - Las IAs trabajan en un worktree separado (no es una frontera de seguridad); al final se comprueba si la copia principal quedó intacta y se indica en el informe. Esta comprobación informa, no impide ni detiene la ejecución.
 - Claude recibe reglas de herramientas por rol, incluido `Edit(/**)` para el implementador y restricciones de operaciones Git y herramientas web. Para revisar e investigar se solicitan permisos de solo lectura. Codex recibe `workspace-write` con restricciones de red y raíces adicionales para implementar, o `read-only` para revisar/investigar. Su aplicación efectiva depende de la CLI, la configuración y la plataforma.
-- Se solicitan restricciones de fuentes de configuración e integraciones de agentes. Las comprobaciones de configuración (`.claude/`, `.codex/`) actúan en las fases implementadas; en revisar no constituyen una barrera previa a la preparación del candidato.
+- Se solicitan restricciones de fuentes de configuración e integraciones de agentes. En revisar, el cotejo entre commits se hace antes de crear el worktree y ejecutar cualquier preparación o test. Las raíces `.claude/` y `.codex/` se comparan sin distinguir mayúsculas en todas las plataformas.
 - Hay límites de tiempo y mecanismos de interrupción que intentan detener los procesos activos.
 
 **Lo que depende de ti (procedimiento humano):**
@@ -172,7 +174,7 @@ El packet es lo más importante: **la IA solo puede hacerlo tan bien como esté 
 3. **Pocas iteraciones.** Deja `max_iteraciones: 2`. Si a la segunda no está, el packet probablemente está mal planteado.
 4. **Siempre `--dry-run` primero.** Comprueba entradas, referencias, destinos y versiones de CLI sin crear el worktree de ejecución; no es una auditoría de seguridad. Te dice el SHA si pusiste `main`.
 5. **Aprueba previamente con el hash que calculas tú**, no con el que te dice un agente: `Get-FileHash`. Revisa y registra también la configuración.
-6. **Elige bien la configuración.** Para tu propio código, la normal del proyecto. Para inspeccionar código ajeno, desactiva preparación y tests, revisa previamente configuración de agentes y entorno, y no confundas esa medida con aislamiento. No ejecutes código no confiable.
+6. **Elige bien la configuración.** Para tu propio código, la normal del proyecto. Para inspeccionar código ajeno, desactiva preparación y tests. Examina la configuración de agentes, el entorno y los archivos que esa configuración puede invocar.
 7. **Nunca cambies de rama en tu repositorio principal** para preparar un packet. Para obtener SHA: `git fetch` y `git rev-parse`.
 8. **Lee el informe entero**, también con PASS: los hallazgos MENOR suelen traer las comprobaciones pendientes.
 9. **Limpia** el worktree cuando acabes; guarda la carpeta de resultados como registro.
@@ -183,7 +185,7 @@ El packet es lo más importante: **la IA solo puede hacerlo tan bien como esté 
 
 **Situación:** en un proyecto con CI en GitHub, Dependabot propone una PR para actualizar `actions/setup-node` de 6.4.0 a 7.0.0. ¿Es segura?
 
-**Por qué el orquestador:** queremos una revisión registrada sin lanzar los comandos de preparación y tests del candidato. Aun así, hay que comprobar configuración de agentes y entorno; no se acredita un sandbox.
+**Por qué el orquestador:** queremos registrar la revisión y omitir la preparación y los tests configurados. Los hooks, skills y comandos heredados pueden delegar en archivos modificables por el candidato. Confiar en el baseline resulta insuficiente si esa configuración ejecuta código del candidato. Comprueba esos destinos y el entorno antes de iniciar la revisión. La política general de confianza queda pendiente.
 
 1. Obtener los SHA sin cambiar de rama (`<n>` es el número de la PR):
 
@@ -315,7 +317,7 @@ Describir qué casos cubren los tests de src/lib/duracion.test.ts y qué casos r
 - Lista de casos cubiertos y no cubiertos, con archivo y línea.
 ```
 
-El rol de investigación solicita solo lectura; configura preparación y tests en `null` si no quieres lanzar esos comandos. Revisa configuración de agentes y entorno. La respuesta (en `inv-investigador.md`) te sirve para escribir mejores SUCCESS_CRITERIA en el packet siguiente.
+El rol de investigación solicita solo lectura y omite ambos comandos aunque se encuentren en la configuración efectiva. Revisa la configuración del baseline y el entorno. La respuesta (en `inv-investigador.md`) te sirve para escribir mejores SUCCESS_CRITERIA en el packet siguiente.
 
 ## 11. Una ejecución completa, de principio a fin
 
@@ -338,7 +340,7 @@ El rol de investigación solicita solo lectura; configura preparación y tests e
 | `iterN-implementador.md`, `iterN-revisor.md` | Sus respuestas |
 | `iterN-diff.patch`, `iterN-tests.txt` | Evidencia generada por el orquestador |
 | `worktree-estado-final.txt` | Cómo quedó la copia de trabajo |
-| `resultado.md` | Estado, motivo, huellas, sesiones y siguiente paso |
+| `resultado.md` | Estado, motivo, recursos Git previstos y acreditados, huellas, motores, lanzamientos, actividad confirmada, sesiones y siguiente paso |
 | `manifiesto.sha256` | Huella de todos los archivos anteriores |
 
 ## 13. Si algo falla

@@ -9,7 +9,7 @@ const SELLO = 'manifiesto-expediente.sha256';
 const REGISTROS_HARNESS = new Set([
   'invocaciones.jsonl', 'salida-orquestar.txt', 'worktree-observado-por-el-harness.txt',
   'proceso.json', 'lanzamientos.jsonl', 'sonda.jsonl', 'sonda-procesos.json', 'incidencia-caso.json',
-  'procesos-git.jsonl', 'rechazo-integrado.json', 'observacion-a2.jsonl',
+  'procesos-git.jsonl', 'rechazo-integrado.json', 'observacion-a2.jsonl', 'rechazo-cabecera.json',
 ]);
 const REQUERIDOS = ['log.md', 'packet.md', 'resultado.md'];
 

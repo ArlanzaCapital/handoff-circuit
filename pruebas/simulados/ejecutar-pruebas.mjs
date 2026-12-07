@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import util from 'node:util';
-import { CASOS, CASO_CACHE } from './escenarios.mjs';
+import { CASOS, CASO_CACHE, CASOS_A4 } from './escenarios.mjs';
 import { seleccionar, indexarFilas, evaluar } from './evaluador.mjs';
 import { Campana, ejecutarCaso, prepararEjecucion, controlesPreventivos, controlesProceso, exigirVersion, MIN_NODE } from './ejecucion.mjs';
 import { autopruebas } from './autopruebas.mjs';
@@ -12,7 +12,7 @@ import { acreditarA2 } from './acreditar-a2.mjs';
 import integridad from './integridad.cjs';
 import puerta from './puerta.cjs';
 
-const catalogo = [...CASOS, CASO_CACHE];
+const catalogo = [...CASOS, CASO_CACHE, ...CASOS_A4];
 const { ParadaSeguridad } = puerta;
 const { expedienteInventario, formarSello, SELLO, verificarSello } = integridad;
 const ayuda = 'node pruebas/simulados/ejecutar-pruebas.mjs [--casos A1-01,A2-CACHE | --controles | --listar] [--orquestador RUTA]';
@@ -84,12 +84,17 @@ async function principal(op) {
       for (const caso of op.seleccion) {
         campana.vigente();
         const obs = await ejecutarCaso(caso, exp, identidad.componentes, campana);
-        const evaluacion = evaluar(caso, obs);
-        const noMutacion = acreditarA2(caso, obs);
+        const cabecera = obs.rechazoCabecera;
+        const evaluacion = cabecera ? { estado: cabecera.cumple ? 'COINCIDE' : 'DESFAVORABLE',
+          errores: cabecera.cumple ? [] : ['Validación de cabecera sin el STOP esperado', ...cabecera.errores] } : evaluar(caso, obs);
+        const noMutacion = cabecera ? { estado: cabecera.integridad ? 'ACREDITADA' : 'NO_ACREDITADA',
+          pares: [], errores: cabecera.integridad ? [] : ['Cambios durante la validación de cabecera'] } : acreditarA2(caso, obs);
         const ok = evaluacion.estado === 'COINCIDE' && noMutacion.estado === 'ACREDITADA';
-        filas.push({ id: caso.id, esperado: caso.esperado, estado: obs.estado, codigo: obs.codigo, inv: obs.inv,
+        filas.push({ id: caso.id, esperado: caso.esperado, estado: cabecera ? (cabecera.proceso.codigo === 2 ? 'STOP' : null) : obs.estado,
+          codigo: cabecera?.proceso.codigo ?? obs.codigo, inv: cabecera ? { implementador: 0, revisor: 0, investigador: 0 } : obs.inv,
           veredicto: obs.veredicto, lanzamientos: obs.lanzamientos, evaluacion, noMutacion, ok });
-        console.log(caso.id + '  ' + (ok ? 'COINCIDE' : 'DISCREPA') + '  ' + (obs.estado ?? 'SIN ESTADO') + '/' + obs.codigo);
+        const fila = filas.at(-1);
+        console.log(caso.id + '  ' + (ok ? 'COINCIDE' : 'DISCREPA') + '  ' + (fila.estado ?? 'SIN ESTADO') + '/' + fila.codigo);
         if (!ok) {
           codigo = 1;
           console.error([...evaluacion.errores, ...noMutacion.errores].join('\n'));
