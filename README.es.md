@@ -1,4 +1,10 @@
-# HandoffCircuit
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/handoffcircuit-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/handoffcircuit-light.svg">
+    <img alt="HandoffCircuit" src="assets/brand/handoffcircuit-light.svg" width="480">
+  </picture>
+</h1>
 
 **Deja que la IA escriba el código. Mantén el flujo determinista.**
 
@@ -293,9 +299,11 @@ Ejecuta el comando correspondiente desde el worktree registrado, con una CLI ins
 - [Comprobaciones Windows con CLI reales](pruebas/PRUEBA-WINDOWS.md) — comprobaciones manuales, no integración continua.
 - [Historial de cambios](CHANGELOG.md) — historial del código; consulta el alcance de las validaciones registradas.
 - [Hoja de ruta de seguridad y robustez](https://github.com/ArlanzaCapital/handoff-circuit/issues/2).
-- [Hoja de ruta de lanzamiento abierto](https://github.com/ArlanzaCapital/handoff-circuit/issues/4) — la demo sintética reproducible, instalación más sencilla, CI y materiales de contribución están previstos, no se anuncian como disponibles hoy.
+- [Hoja de ruta de lanzamiento abierto](https://github.com/ArlanzaCapital/handoff-circuit/issues/4) — la demo sintética reproducible, instalación más sencilla y CI están previstas, no se anuncian como disponibles hoy.
+- [Cómo contribuir](CONTRIBUTING.md) y [código de conducta](CODE_OF_CONDUCT.md).
+- [Política de seguridad y comunicación privada](SECURITY.md).
 
-Las aportaciones y comentarios son bienvenidos. Para errores ordinarios, indica la revisión del orquestador, el sistema operativo, las versiones de Node/Git y de las CLI de agentes, comportamiento esperado frente al observado y una reproducción mínima saneada. Nunca adjuntes credenciales, packets privados, prompts, diffs ni carpetas brutas de ejecución. No publiques detalles sensibles de vulnerabilidades en issues públicas; utiliza un canal privado apropiado para comunicarlas.
+Las aportaciones y comentarios son bienvenidos. Para errores ordinarios, indica la revisión del orquestador, el sistema operativo, las versiones de Node/Git y de las CLI de agentes, comportamiento esperado frente al observado y una reproducción mínima saneada. Nunca adjuntes credenciales, packets privados, prompts, diffs ni carpetas brutas de ejecución. No publiques detalles sensibles de vulnerabilidades en issues públicas; sigue la [política de seguridad](SECURITY.md).
 
 Si te resulta útil este enfoque, puedes marcar el repositorio con una estrella para encontrarlo de nuevo.
 
