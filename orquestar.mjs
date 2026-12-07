@@ -18,6 +18,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -111,13 +112,14 @@ function fusionar(base, extra) {
   return r;
 }
 
-function git(cwd, args, { permitirFallo = false } = {}) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
+function git(cwd, args, { permitirFallo = false, env, binario = false, entrada } = {}) {
+  const r = spawnSync('git', args, { cwd, env, input: entrada, encoding: binario ? 'buffer' : 'utf8', maxBuffer: 512 * 1024 * 1024 });
   if (r.error) throw new Stop(`No se pudo ejecutar git: ${r.error.message}`);
+  const err = r.stderr?.toString('utf8').trim() || '';
   if (r.status !== 0 && !permitirFallo) {
-    throw new Stop(`git ${args.join(' ')} falló:\n${(r.stderr || r.stdout || '').trim()}`);
+    throw new Stop(`git ${args.join(' ')} falló:\n${err || r.stdout?.toString('utf8').trim() || ''}`);
   }
-  return { ok: r.status === 0, out: (r.stdout || '').replace(/\s+$/, ''), err: (r.stderr || '').trim() };
+  return { ok: r.status === 0, out: binario ? r.stdout : (r.stdout || '').trimEnd(), err };
 }
 
 function citar(a) {
@@ -498,9 +500,41 @@ function detectarStop(texto) {
   return m ? m[1].trim() : null;
 }
 
-function extraerVeredicto(texto) {
-  const m = texto.match(/VEREDICTO\s*:\s*\**\s*([A-Za-z][A-Za-z0-9_]*)/);
-  return m ? m[1].toUpperCase() : null;
+const FORMA_VEREDICTO = /^(?:VEREDICTO:[ \t]+([A-Za-z][A-Za-z0-9_]*)|\*\*VEREDICTO:[ \t]+([A-Za-z][A-Za-z0-9_]*)\*\*|\*\*VEREDICTO:\*\*[ \t]+([A-Za-z][A-Za-z0-9_]*)|VEREDICTO:[ \t]+\*\*([A-Za-z][A-Za-z0-9_]*)\*\*)/;
+const INICIO_VEREDICTO = /^(?:\*\*)?VEREDICTO:/;
+const PREFIJOS_VEREDICTO = /^(?:>[ \t]*|[-+*][ \t]+)*/;
+
+function leerDeclaracion(linea) {
+  const declaracion = FORMA_VEREDICTO.exec(linea);
+  if (!declaracion) return { motivo: 'Formato inválido en la declaración de veredicto.' };
+  const continuacion = linea.slice(declaracion[0].length);
+  if (continuacion && !/^[ \t]+(?:→|->)[ \t]*\S/.test(continuacion)) {
+    return { motivo: 'Continuación no admitida tras la etiqueta del veredicto.' };
+  }
+  return { veredicto: declaracion.slice(1).find(Boolean) };
+}
+
+function extraerVeredicto(texto, mapa) {
+  const lineas = texto.replace(/^\uFEFF/, '').split(/\r?\n/).map((linea) => linea.trim());
+  const primera = lineas.findIndex(Boolean);
+  if (primera < 0 || !INICIO_VEREDICTO.test(lineas[primera])) {
+    return { motivo: 'La primera línea no vacía debe contener una declaración de veredicto válida.' };
+  }
+  const duplicada = (linea) => linea.indexOf('VEREDICTO:', linea.indexOf('VEREDICTO:') + 1) !== -1;
+  const ambiguo = { motivo: 'Veredicto ambiguo: hay declaraciones contradictorias o inválidas.' };
+  if (duplicada(lineas[primera])) return ambiguo;
+
+  const inicial = leerDeclaracion(lineas[primera]);
+  if (inicial.motivo) return inicial;
+  const { veredicto } = inicial;
+  if (!Object.hasOwn(mapa, veredicto)) return { motivo: `Etiqueta de veredicto desconocida: ${veredicto}.` };
+
+  for (const linea of lineas.slice(primera + 1)) {
+    const declaracion = linea.replace(PREFIJOS_VEREDICTO, '');
+    if (INICIO_VEREDICTO.test(declaracion) &&
+        (duplicada(declaracion) || leerDeclaracion(declaracion).veredicto !== veredicto)) return ambiguo;
+  }
+  return { veredicto };
 }
 
 // ───────────────────────── pasos deterministas ─────────────────────────
@@ -522,13 +556,99 @@ async function ejecutarShell(etiqueta, linea, ctx, config, rutaSalida) {
   return { codigo, texto, sha: sha256(contenido) };
 }
 
-// La configuración de agentes del worktree la cargarían las sesiones siguientes (revisor, iteración 2).
-// Lo que ya venía en el baseline sin cambios no aparece en git status.
-function comprobarConfigAgentes(ctx) {
-  const estado = git(ctx.dirWt, ['status', '--porcelain=v1', '--ignored', '--untracked-files=all', '--', '.claude', '.codex']).out;
-  if (estado) {
-    const rutas = estado.split('\n').map((l) => l.slice(3)).join(', ');
-    throw new Stop(`El implementador creó o modificó configuración de agentes (.claude/ o .codex/): ${rutas}. Esa configuración la cargarían las sesiones siguientes.`);
+const CONFIG_AGENTES = ['.claude', '.codex'];
+const GIT_COMPROBACION = ['-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false'];
+
+function conIndiceTemporal(ctx, comprobar) {
+  const raizTemporal = fs.realpathSync(os.tmpdir());
+  if ([ctx.dirWt, ctx.dirRun].some((ruta) => dentroDe(fs.realpathSync(ruta), raizTemporal))) {
+    throw new Stop('El directorio temporal debe estar fuera del worktree y de sus resultados.');
+  }
+  const dir = fs.mkdtempSync(path.join(raizTemporal, 'orq-identidad-'));
+  try {
+    const indiceReal = git(ctx.dirWt, ['rev-parse', '--path-format=absolute', '--git-path', 'index']).out;
+    const indiceCopia = path.join(dir, 'index');
+    fs.copyFileSync(indiceReal, indiceCopia, fs.constants.COPYFILE_EXCL);
+    const env = { ...process.env, GIT_INDEX_FILE: indiceCopia, GIT_OPTIONAL_LOCKS: '0' };
+    return comprobar((args, opciones) => git(ctx.dirWt, [...GIT_COMPROBACION, ...args], { ...opciones, env }).out);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function indiceSinEstadisticas(indice) {
+  const bajas = [];
+  let inicio = 0;
+  while (inicio < indice.length) {
+    const tabulador = indice.indexOf(9, inicio);
+    const fin = indice.indexOf(0, inicio);
+    const cabecera = indice.toString('ascii', inicio, tabulador);
+    const entrada = /^[0-7]{6} ([0-9a-f]+) 0$/.exec(cabecera);
+    if (tabulador < inicio || fin <= tabulador || !entrada) throw new Stop('Una entrada del índice no se pudo interpretar.');
+    bajas.push(Buffer.from('0 ' + '0'.repeat(entrada[1].length)), indice.subarray(tabulador, fin + 1));
+    inicio = fin + 1;
+  }
+  return Buffer.concat([...bajas, indice]);
+}
+
+function rutasNul(salida) {
+  return salida ? salida.split('\0').slice(0, -1) : [];
+}
+
+function esConfigAgentes(ruta) {
+  const raiz = ruta.split('/')[0];
+  return CONFIG_AGENTES.includes(ES_WINDOWS ? raiz.toLowerCase() : raiz);
+}
+
+function mostrarRutas(rutas) {
+  return rutas.map((ruta) => JSON.stringify(ruta)).join(', ');
+}
+
+function comprobarConfigAgentes(rutas) {
+  const configuracion = rutas.filter(esConfigAgentes);
+  if (configuracion.length) {
+    throw new Stop(`Configuración de agentes (.claude/ o .codex/) creada o modificada: ${mostrarRutas(configuracion)}.`);
+  }
+}
+
+function comprobarIdentidad(ctx, fase, { iter, veredicto, soloConfig = false } = {}) {
+  const nombre = iter ? `${fase} (${iter})` : fase;
+  log(`Verificación de identidad: ${nombre}`);
+  try {
+    conIndiceTemporal(ctx, (consultar) => {
+      if (!soloConfig && consultar(['rev-parse', 'HEAD']) !== ctx.headEsperado) {
+        throw new Stop('HEAD cambió respecto al candidato esperado.');
+      }
+      const indice = consultar(['ls-files', '--stage', '-z'], { binario: true });
+      // Las entradas marcadas para omitir el cotejo y los conflictos impiden acreditar todo el contenido.
+      if (rutasNul(consultar(['ls-files', '-v', '-z'])).some((entrada) => !entrada.startsWith('H '))) {
+        throw new Stop('El índice contiene entradas que impiden comprobar todos los archivos versionados.');
+      }
+      // Reinserta las entradas en la copia para que Git compruebe el contenido incluso si coincide el stat.
+      consultar(['update-index', '-z', '--index-info'], { entrada: indiceSinEstadisticas(indice) });
+      consultar(['update-index', '-q', '--refresh']);
+      const modificados = rutasNul(consultar(['diff-files', '--name-only', '-z', '--ignore-submodules=none', '--']));
+      const nuevos = rutasNul(consultar(['ls-files', '--others', '--exclude-standard', '-z']));
+      const ignorados = rutasNul(consultar(['ls-files', '--others', '--ignored', '--exclude-standard', '-z']));
+      const preparados = soloConfig || ctx.indiceEsperado === null || ctx.commitPolicy === 'orchestrator'
+        ? rutasNul(consultar(['diff-index', '--cached', '--name-only', '-z', ctx.headEsperado, '--']))
+        : [];
+      ctx.ignoradosNoVerificados = ignorados.filter((ruta) => !esConfigAgentes(ruta));
+      comprobarConfigAgentes([...modificados, ...nuevos, ...ignorados, ...preparados]);
+      if (soloConfig) return;
+      if (preparados.length || (ctx.indiceEsperado !== null && sha256(indice) !== ctx.indiceEsperado)) {
+        throw new Stop('El contenido preparado en el índice no coincide con el candidato esperado.');
+      }
+      if (modificados.length) throw new Stop(`Archivos versionados modificados respecto al índice: ${mostrarRutas(modificados)}.`);
+      if (nuevos.length) throw new Stop(`Archivos nuevos sin seguimiento y no ignorados: ${mostrarRutas(nuevos)}.`);
+    });
+    ctx.verificacionesIdentidad.push(`${nombre}: OK`);
+  } catch (error) {
+    ctx.verificacionesIdentidad.push(`${nombre}: FALLO`);
+    const stop = new Stop(`No se pudo comprobar la identidad (${nombre}): ${error.message}`);
+    stop.iter = iter;
+    stop.veredicto = veredicto;
+    throw stop;
   }
 }
 
@@ -552,6 +672,7 @@ function registrarCambios(ctx, iter, motor) {
   ctx.candidato = ctx.commitPolicy === 'orchestrator'
     ? `commit ${ctx.headEsperado}`
     : `árbol ${arbol} (sin commit)`;
+  ctx.indiceEsperado = sha256(git(ctx.dirWt, ['ls-files', '--stage', '-z'], { binario: true }).out);
   return cambio;
 }
 
@@ -609,9 +730,10 @@ function bloqueSesiones(ctx) {
 function escribirResultado(ctx, r) {
   const ev = ctx.evidencia;
   // Evidencia del estado en que queda la copia de trabajo (útil sobre todo tras una interrupción).
-  const estadoWt = fs.existsSync(ctx.dirWt)
-    ? git(ctx.dirWt, ['status', '--porcelain=v1', '--untracked-files=all'], { permitirFallo: true }).out
-    : '(el worktree no existe)';
+  const estado = fs.existsSync(ctx.dirWt)
+    ? git(ctx.dirWt, ['status', '--porcelain=v1', '--untracked-files=all'], { permitirFallo: true })
+    : { ok: true, out: '(el worktree no existe)' };
+  const estadoWt = estado.ok ? estado.out : '(no se pudo leer el estado del worktree)';
   fs.writeFileSync(path.join(ctx.dirRun, 'worktree-estado-final.txt'), (estadoWt || '(sin cambios)') + '\n');
   const intacto = fotoPrincipal(ctx.raiz) === ctx.fotoInicial;
   // Aviso sobre cambios no aprobados, según la fase en la que se detuvo.
@@ -648,6 +770,7 @@ function escribirResultado(ctx, r) {
     `| PACKET_SHA256 | ${ctx.packetSha} |`,
     `| BASELINE_SHA | ${ctx.baseline} |`,
     `| CANDIDATO | ${ctx.candidato || '—'} |`,
+    ctx.modo !== 'investigar' ? `| VERIFICACION_IDENTIDAD | ${ctx.verificacionesIdentidad.join('; ') || 'No realizada'} |` : null,
     `| DIFF_SHA256 | ${ev.diff || '—'} |`,
     `| TESTS_SHA256 | ${ev.tests || '—'} |`,
     `| REVIEW_SHA256 | ${ev.revision || '—'} |`,
@@ -656,6 +779,15 @@ function escribirResultado(ctx, r) {
     '',
     'El hash de este archivo y de todos los demás está en `manifiesto.sha256`.',
     '',
+    ...(ctx.modo !== 'investigar' && ctx.ignoradosNoVerificados !== null ? [
+      '### Archivos ignorados no verificados',
+      '',
+      ...ctx.ignoradosNoVerificados.map((ruta) => '- ' + (ruta === JSON.stringify(ruta).slice(1, -1)
+        ? '\x60' + ruta.replace(/[\x60<>]/g, (c) => '%' + c.charCodeAt(0).toString(16)) + '\x60'
+        : JSON.stringify(ruta))),
+      ...(ctx.ignoradosNoVerificados.length ? [] : ['Ninguno observado.']),
+      '',
+    ] : []),
     ...bloqueSesiones(ctx),
     '## Siguiente paso (humano)',
   ].filter((l) => l !== null);
@@ -696,6 +828,30 @@ function escribirManifiesto(ctx) {
 
 // ───────────────────────── flujos ─────────────────────────
 
+async function revisarCandidato(ctx, config, packet, evidencia, prefijo, iter) {
+  let decision;
+  let salida;
+  try {
+    const rev = await lanzarAgente({
+      rol: 'revisor', motor: ctx.revisor, escritura: false,
+      prompt: promptRevisor(ctx, packet, evidencia), ctx, config, prefijo,
+    });
+    ctx.evidencia.revision = rev.sha;
+    salida = rev.salida;
+    decision = extraerVeredicto(salida, ctx.mapa);
+  } catch (error) {
+    if (error instanceof Stop && ctx.fase === 'revisor' && !interrumpido) {
+      comprobarIdentidad(ctx, 'revisión', { iter });
+    }
+    throw error;
+  }
+  const { veredicto, motivo } = decision;
+  const accion = veredicto ? ctx.mapa[veredicto] : null;
+  log(`Veredicto del revisor: ${veredicto || '(ilegible)'} → ${accion || 'stop'}${motivo ? ` (${motivo})` : ''}`);
+  comprobarIdentidad(ctx, 'revisión', { iter, veredicto });
+  return { veredicto, accion, motivo, salida };
+}
+
 async function flujoImplementar(ctx, config, packet) {
   let feedback = null;
   const max = ctx.maxIter;
@@ -707,7 +863,7 @@ async function flujoImplementar(ctx, config, packet) {
       prompt: promptImplementador(ctx, packet, feedback), ctx, config, prefijo: pre,
     });
     ctx.evidencia.implementacion = impl.sha;
-    comprobarConfigAgentes(ctx);
+    comprobarIdentidad(ctx, 'configuración del implementador', { iter, soloConfig: true });
     const stop = detectarStop(impl.salida);
     if (stop) return { estado: 'STOP', motivo: `El implementador se detuvo: ${stop}`, iter };
 
@@ -723,29 +879,21 @@ async function flujoImplementar(ctx, config, packet) {
     if (config.comandoTests) {
       tests = await ejecutarShell('tests', config.comandoTests, ctx, config, path.join(ctx.dirRun, `${pre}-tests.txt`));
       ctx.evidencia.tests = tests.sha;
-      if (tests.codigo !== 0) {
-        log(`Tests fallidos (código ${tests.codigo}). No se llama al revisor en esta iteración.`);
-        if (iter === max) return { estado: 'FAIL', motivo: `Los tests siguen fallando tras ${max} iteraciones.`, iter };
-        feedback = { origen: 'tests del orquestador', texto: `Los tests fallaron (código ${tests.codigo}):\n\n${tests.texto.slice(-20000)}` };
-        continue;
-      }
+    }
+    comprobarIdentidad(ctx, 'tests', { iter });
+    if (tests && tests.codigo !== 0) {
+      log(`Tests fallidos (código ${tests.codigo}). No se llama al revisor en esta iteración.`);
+      if (iter === max) return { estado: 'FAIL', motivo: `Los tests siguen fallando tras ${max} iteraciones.`, iter };
+      feedback = { origen: 'tests del orquestador', texto: `Los tests fallaron (código ${tests.codigo}):\n\n${tests.texto.slice(-20000)}` };
+      continue;
     }
 
-    const rev = await lanzarAgente({
-      rol: 'revisor', motor: ctx.revisor, escritura: false,
-      prompt: promptRevisor(ctx, packet, { ...ev, tests }), ctx, config, prefijo: pre,
-    });
-    ctx.evidencia.revision = rev.sha;
-    const veredicto = extraerVeredicto(rev.salida);
-    const accion = veredicto ? ctx.mapa[veredicto] : null;
-    log(`Veredicto del revisor: ${veredicto || '(ilegible)'} → ${accion || 'stop (etiqueta no reconocida)'}`);
-    if (!accion) {
-      return { estado: 'STOP', motivo: `El revisor no emitió una etiqueta válida (${veredicto || 'ninguna'}). Esperadas: ${Object.keys(ctx.mapa).join(', ')}.`, iter, veredicto };
-    }
+    const { veredicto, accion, motivo, salida } = await revisarCandidato(ctx, config, packet, { ...ev, tests }, pre, iter);
+    if (!accion) return { estado: 'STOP', motivo, iter, veredicto };
     if (accion === 'pass') return { estado: 'PASS', motivo: 'El revisor independiente aprobó el candidato.', iter, veredicto };
     if (accion === 'stop') return { estado: 'STOP', motivo: `El revisor emitió ${veredicto}: requiere decisión humana.`, iter, veredicto };
     if (iter === max) return { estado: 'FAIL', motivo: `Se agotaron las ${max} iteraciones sin aprobación.`, iter, veredicto };
-    feedback = { origen: `revisor ${ctx.revisor}`, texto: rev.salida };
+    feedback = { origen: `revisor ${ctx.revisor}`, texto: salida };
   }
   return { estado: 'FAIL', motivo: `Se agotaron las ${max} iteraciones sin aprobación.`, iter: max };
 }
@@ -764,15 +912,9 @@ async function flujoRevisar(ctx, config, packet) {
     tests = await ejecutarShell('tests', config.comandoTests, ctx, config, path.join(ctx.dirRun, 'rev-tests.txt'));
     ctx.evidencia.tests = tests.sha;
   }
-  const rev = await lanzarAgente({
-    rol: 'revisor', motor: ctx.revisor, escritura: false,
-    prompt: promptRevisor(ctx, packet, { ...ev, tests }), ctx, config, prefijo: 'rev',
-  });
-  ctx.evidencia.revision = rev.sha;
-  const veredicto = extraerVeredicto(rev.salida);
-  const accion = veredicto ? ctx.mapa[veredicto] : null;
-  log(`Veredicto del revisor: ${veredicto || '(ilegible)'} → ${accion || 'stop (etiqueta no reconocida)'}`);
-  if (!accion) return { estado: 'STOP', motivo: `El revisor no emitió una etiqueta válida (${veredicto || 'ninguna'}).`, veredicto };
+  comprobarIdentidad(ctx, 'tests');
+  const { veredicto, accion, motivo } = await revisarCandidato(ctx, config, packet, { ...ev, tests }, 'rev');
+  if (!accion) return { estado: 'STOP', motivo, veredicto };
   if (accion === 'pass' && tests && tests.codigo !== 0) {
     return { estado: 'FAIL', motivo: `El revisor aprobó pero los tests fallan (código ${tests.codigo}).`, veredicto };
   }
@@ -841,6 +983,9 @@ async function main() {
     rama: v.modo === 'implementar' ? `handoff/${v.id}` : null,
     maxIter: Math.max(1, parseInt(meta.max_iteraciones || config.maxIteracionesPorDefecto, 10) || 1),
     evidencia: {},
+    indiceEsperado: null,
+    verificacionesIdentidad: [],
+    ignoradosNoVerificados: null,
     sesiones: [],
     fase: null,
   };
@@ -905,26 +1050,27 @@ async function main() {
   fs.mkdirSync(carpetaWt, { recursive: true });
   if (ctx.modo === 'implementar') git(raiz, ['worktree', 'add', '--quiet', '-b', ctx.rama, ctx.dirWt, baseline]);
   else git(raiz, ['worktree', 'add', '--quiet', '--detach', ctx.dirWt, candidatoRev || baseline]);
-  ctx.headEsperado = git(ctx.dirWt, ['rev-parse', 'HEAD']).out;
+  ctx.headEsperado = candidatoRev || baseline;
   ctx.ultimoArbol = git(ctx.dirWt, ['rev-parse', 'HEAD^{tree}']).out;
   log(`Worktree creado en ${ctx.dirWt}`);
 
   let r;
   try {
-    if (config.comandoPreparacion) {
-      const prep = await ejecutarShell('preparacion', config.comandoPreparacion, ctx, config, path.join(ctx.dirRun, 'preparacion.txt'));
-      if (prep.codigo !== 0) throw new Stop(`La preparación falló (código ${prep.codigo}). Mira preparacion.txt.`);
-    }
+    const prep = config.comandoPreparacion
+      ? await ejecutarShell('preparacion', config.comandoPreparacion, ctx, config, path.join(ctx.dirRun, 'preparacion.txt'))
+      : null;
+    if (ctx.modo !== 'investigar') comprobarIdentidad(ctx, 'preparación');
+    if (prep && prep.codigo !== 0) throw new Stop(`La preparación falló (código ${prep.codigo}). Mira preparacion.txt.`);
     if (ctx.modo === 'implementar') r = await flujoImplementar(ctx, config, cuerpo);
     else if (ctx.modo === 'revisar') r = await flujoRevisar(ctx, config, cuerpo);
     else r = await flujoInvestigar(ctx, config, cuerpo);
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
-    r = { estado: 'STOP', motivo: e.message };
+    r = { estado: 'STOP', motivo: e.message, iter: e.iter, veredicto: e.veredicto };
   }
   // En Windows el agente puede morir por el Ctrl+C antes de que Node lo registre: el motivo real es la interrupción.
   if (interrumpido && !r.motivo.startsWith(MOTIVO_INTERRUPCION)) {
-    r = { estado: 'STOP', motivo: `${MOTIVO_INTERRUPCION} (Detalle técnico: ${r.motivo})`, iter: r.iter };
+    r = { estado: 'STOP', motivo: `${MOTIVO_INTERRUPCION} (Detalle técnico: ${r.motivo})`, iter: r.iter, veredicto: r.veredicto };
   }
   escribirResultado(ctx, r);
   escribirManifiesto(ctx);
