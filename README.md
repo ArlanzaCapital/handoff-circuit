@@ -1,4 +1,7 @@
-# HandoffCircuit
+<h1>
+  <img src="assets/brand/handoffcircuit-dark.svg#gh-dark-mode-only" alt="HandoffCircuit" width="480">
+  <img src="assets/brand/handoffcircuit-light.svg#gh-light-mode-only" alt="HandoffCircuit" width="480">
+</h1>
 
 **Let AI write the code. Keep the workflow deterministic.**
 
@@ -293,9 +296,11 @@ Run the relevant command from the recorded worktree, using a compatible installe
 - [Windows real-CLI checks](pruebas/PRUEBA-WINDOWS.md) — manual checks, not continuous integration.
 - [Changelog](CHANGELOG.md) — code history; consult the scope of the recorded validations.
 - [Security and reliability roadmap](https://github.com/ArlanzaCapital/handoff-circuit/issues/2).
-- [Open-source launch roadmap](https://github.com/ArlanzaCapital/handoff-circuit/issues/4) — reproducible synthetic demo, easier installation, CI and contribution materials are planned, not advertised as available today.
+- [Open-source launch roadmap](https://github.com/ArlanzaCapital/handoff-circuit/issues/4) — reproducible synthetic demo, easier installation and CI are planned, not advertised as available today.
+- [Contributing](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md).
+- [Security policy and private disclosure](SECURITY.md).
 
-Feedback and contributions are welcome. For ordinary bugs, include the orchestrator revision, OS, Node/Git and agent CLI versions, expected vs. actual behavior and a minimal sanitized reproduction. Never attach credentials, private packets, prompts, diffs or raw execution folders. Do not post sensitive vulnerability details in a public issue; use an appropriate private disclosure channel.
+Feedback and contributions are welcome. For ordinary bugs, include the orchestrator revision, OS, Node/Git and agent CLI versions, expected vs. actual behavior and a minimal sanitized reproduction. Never attach credentials, private packets, prompts, diffs or raw execution folders. Do not post sensitive vulnerability details in a public issue; follow the [security policy](SECURITY.md).
 
 If this approach helps you, consider starring the repository so you can find it again.
 
