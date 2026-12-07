@@ -158,6 +158,10 @@ function ejecutarAccion(spec) {
       return n === 0 ? 1 : 0;
     }
     case 'salir': return parseInt(arg, 10) || 0;
+    case 'salida-larga':
+      process.stdout.write('A4-INICIO\n' + 'salida de prueba\n'.repeat(1000) + 'A4-CENTRO\n' +
+        'otra salida\n'.repeat(1000) + 'A4-FINAL\n');
+      break;
     case 'ninguna': break;
     default: abortar(97, `Acción simulada desconocida: ${nombre}`);
   }
@@ -192,6 +196,7 @@ const valorDe = (a) => args[args.indexOf(a) + 1];
 
 if (args.length === 1 && args[0] === '--version') {
   registrar({ kind: 'version', motor, argumentos: args });
+  if (plan.falloPrevio === 'version' && motor === 'codex') process.exit(1);
   console.log(`${motor}-SIMULADO 0.0.0`);
   process.exit(0);
 }

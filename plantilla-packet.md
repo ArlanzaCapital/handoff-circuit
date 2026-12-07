@@ -3,6 +3,7 @@ id: "001"                 # único por handoff; da nombre a la rama handoff/<id>
 modo: implementar         # implementar | revisar | investigar
 baseline: PEGAR_SHA_40    # SHA completo (git rev-parse main). Referencias como main o HEAD solo se admiten en --dry-run
 candidato:                # solo en modo revisar: SHA completo del commit a revisar
+# preparar_revision: true # solo en modo revisar: activa la preparación configurada; por defecto false
 implementador: claude     # claude | codex
 revisor: codex            # claude | codex  (cruzado = más independiente)
 investigador:             # solo en modo investigar: claude | codex

@@ -7,12 +7,19 @@ const REGISTRO_A2 = 'observacion-a2.jsonl';
 const PREFIJO = 'orq-identidad-';
 const comandosIndice = ['-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false'];
 
-function foto(plan) {
+const comandoComparacion = ['diff', '--no-renames', '--no-ext-diff', '--ignore-submodules=none', '--name-only', '-z'];
+const compararCommits = (plan, args) => plan.commits?.length === 2 &&
+  plan.commits.every((ref) => /^[a-f0-9]{40}$/.test(ref ?? '')) &&
+  JSON.stringify(args) === JSON.stringify([...comandoComparacion, ...plan.commits, '--']);
+
+function foto(plan, soloRepo = false) {
   const repoGit = rutaCanonica(path.join(plan.repo, '.git'), true);
-  const admin = rutaCanonica(path.join(repoGit, 'worktrees', path.basename(plan.wt)), true);
+  const admin = soloRepo ? repoGit : rutaCanonica(path.join(repoGit, 'worktrees', path.basename(plan.wt)), true);
   const leer = (p) => fs.readFileSync(rutaCanonica(p, false));
-  const enlace = /^gitdir: (.+)\r?\n$/.exec(leer(path.join(plan.wt, '.git')).toString('utf8'));
-  if (!enlace || !mismaRuta(path.resolve(plan.wt, enlace[1]), admin)) throw new Error('Índice sintético sin ubicación acreditada');
+  if (!soloRepo) {
+    const enlace = /^gitdir: (.+)\r?\n$/.exec(leer(path.join(plan.wt, '.git')).toString('utf8'));
+    if (!enlace || !mismaRuta(path.resolve(plan.wt, enlace[1]), admin)) throw new Error('Índice sintético sin ubicación acreditada');
+  }
   const indiceSha256 = sha256(leer(path.join(admin, 'index')));
   const objetos = rutaCanonica(path.join(repoGit, 'objects'), true);
   const ids = [];
@@ -27,12 +34,14 @@ function foto(plan) {
   }
   const referencias = {
     HEAD_repo: leer(path.join(repoGit, 'HEAD')).toString('utf8').trimEnd(),
-    HEAD_worktree: leer(path.join(admin, 'HEAD')).toString('utf8').trimEnd(),
+    ...(!soloRepo ? { HEAD_worktree: leer(path.join(admin, 'HEAD')).toString('utf8').trimEnd() } : {}),
   };
   for (const [rel, abs] of inventario(path.join(repoGit, 'refs'), { recursivo: true })) {
     referencias['refs/' + rel] = leer(abs).toString('utf8').trimEnd();
   }
-  for (const [nombre, raiz] of [['packed-refs', repoGit], ['refs', admin]]) {
+  const refsOpcionales = [['packed-refs', repoGit]];
+  if (!soloRepo) refsOpcionales.push(['refs', admin]);
+  for (const [nombre, raiz] of refsOpcionales) {
     const ruta = path.join(raiz, nombre);
     if (!fs.existsSync(ruta)) continue;
     if (nombre === 'packed-refs') referencias[nombre] = leer(ruta).toString('utf8').trimEnd();
@@ -50,7 +59,7 @@ function observarIdentidad(plan, siguienteLlamada, detener) {
   const destino = path.join(path.dirname(plan.repo), REGISTRO_A2);
   const escribir = (evento) => fs.appendFileSync(destino, JSON.stringify(evento) + '\n');
   const medir = (operacion) => {
-    try { return foto(plan); }
+    try { return foto(plan, operacion === 'comparación de commits'); }
     catch (error) {
       escribir({ evento: 'error_observacion', operacion, detalle: error.code ?? error.message });
       detener();
@@ -88,13 +97,17 @@ function observarIdentidad(plan, siguienteLlamada, detener) {
   return {
     temporal: () => activa?.dir,
     antes(args) {
+      if (compararCommits(plan, args)) {
+        if (activa || registro) return detener();
+        registro = empezar('comparación de commits', null);
+      }
       if (JSON.stringify(args) === '["add","-A"]') {
         if (activa || registro) return detener();
         registro = empezar('registro_candidato', null);
       }
     },
     despues(args) {
-      if (registro && JSON.stringify(args) === '["ls-files","--stage","-z"]') {
+      if (registro && (compararCommits(plan, args) || JSON.stringify(args) === '["ls-files","--stage","-z"]')) {
         terminar(registro);
         registro = null;
       }
@@ -102,4 +115,4 @@ function observarIdentidad(plan, siguienteLlamada, detener) {
   };
 }
 
-module.exports = { REGISTRO_A2, PREFIJO, comandosIndice, observarIdentidad };
+module.exports = { REGISTRO_A2, PREFIJO, comandosIndice, compararCommits, observarIdentidad };

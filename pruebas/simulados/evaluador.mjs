@@ -119,7 +119,7 @@ export function observar(dir) {
   const saludCwd = (registro ?? []).every((e) => {
     if (typeof e.cwd !== 'string') return false;
     const cwd = e.cwd.replaceAll('\\', '/');
-    return e.kind === 'version' ? /\/repo$/.test(cwd) : /\/worktrees\/A[12]-[\w]+$/.test(cwd);
+    return e.kind === 'version' ? /\/repo$/.test(cwd) : /\/worktrees\/(?:A[12]-\w+|A4-[\w-]+)$/.test(cwd);
   });
   if (!saludCwd) problemas.push('Directorio de invocación incompatible con la fase');
   return {
@@ -228,7 +228,7 @@ function efecto(caso, obs, errores) {
     const valores = obs.comandos.filter((e) => e.accion === accion).map((e) => e.codigo);
     const llamadas = obs.registro?.filter((e) => e.kind === 'accion' && e.acciones === accion) ?? [];
     const finalizadas = obs.registro?.filter((e) => e.kind === 'accion-fin' && e.acciones === accion) ?? [];
-    let esperados = [0];
+    let esperados = caso.efectos?.[fase === 'preparacion' ? 0 : 1] ?? [0];
     if (caso.id === 'A2-03') esperados = obs.inv?.implementador === 2 ? [1, 1] : [1];
     if (caso.id === 'A2-12a' || caso.id === 'A2-12b') esperados = [1, 0];
     if (!igual(valores, esperados) || llamadas.length !== esperados.length ||
@@ -307,13 +307,86 @@ function ignoradoConcreto(resultado) {
   return false;
 }
 
+function evidenciaA4(caso, obs, errores) {
+  efecto(caso, obs, errores);
+  const resultado = obs.resultado;
+  const log = obs.textos.get('log.md') ?? '';
+  if (caso.motivoA4 && !normalizar(obs.motivo ?? '').includes(normalizar(caso.motivoA4))) errores.push('Diagnóstico distinto del esperado');
+  for (const aviso of caso.avisosA4 ?? []) {
+    if (!log.includes(aviso) || !resultado.includes(aviso)) errores.push('Omisión sin registro en log e informe');
+  }
+  if (caso.falloPrevio === 'git' && !resultado.includes('previa: FALLO')) errores.push('No consta el fallo de identidad previo');
+  if (caso.fixtureConfig && caso.sinWorktree && (!resultado.includes('comparación de commits: FALLO') ||
+      !obs.motivo?.startsWith('Rechazo por política (comparación de commits):') || !obs.motivo.includes('Revisa las rutas a mano'))) {
+    errores.push('Rechazo por política sin fase u orientación');
+  }
+  if (caso.falloPrevio === 'comparacion' && (!resultado.includes('comparación de commits: FALLO') ||
+      !obs.motivo?.includes('fallo sintético en el cotejo entre commits'))) errores.push('No consta el fallo técnico del cotejo');
+  if (caso.sinWorktree) {
+    if (!obs.worktree.includes('(el worktree no existe)') ||
+        !resultado.includes('- **Worktree previsto:** ') ||
+        !resultado.includes('- **Worktree creado y verificado:** sin acreditar\n') ||
+        !resultado.includes('No hay worktree ni rama acreditados que descartar para este intento.') ||
+        /git (?:worktree remove|branch -D)/.test(resultado)) {
+      errores.push('El STOP temprano atribuye recursos o instrucciones de descarte sin acreditar');
+    }
+    if (caso.modo === 'implementar' && (!resultado.includes(`- **Rama prevista:** handoff/${caso.id}\n`) ||
+        !resultado.includes('- **Rama creada y verificada:** sin acreditar\n'))) {
+      errores.push('Rama prevista y rama acreditada sin distinguir');
+    }
+  } else if (!/^- \*\*Worktree creado y verificado:\*\* (?!sin acreditar).+$/m.test(resultado)) {
+    errores.push('El informe no acredita el worktree utilizado');
+  }
+  const roles = caso.modo === 'implementar' ? ['implementador', 'revisor']
+    : [caso.modo === 'investigar' ? 'investigador' : 'revisor'];
+  if (!resultado.includes(`- **Revisión cruzada prevista:** ${caso.cruzada ?? 'no aplicable'}\n`)) {
+    errores.push('Clasificación de revisión prevista ausente o incorrecta');
+  }
+  const ejecutada = caso.sinWorktree && caso.modo === 'implementar' ? 'no realizada' : caso.cruzada ?? 'no aplicable';
+  if (!resultado.includes(`- **Revisión cruzada ejecutada:** ${ejecutada}\n`)) {
+    errores.push('Clasificación de revisión ejecutada ausente o incorrecta');
+  }
+  for (const rol of roles) {
+    const motor = caso[rol];
+    const cli = caso.falloPrevio === 'version' && motor === 'codex' ? 'consulta fallida' : `"${motor}-SIMULADO 0.0.0"`;
+    const modelo = caso.cfg?.[motor]?.modelo;
+    const origen = modelo ? JSON.stringify(modelo) : 'no solicitado por el orquestador';
+    const lanzamientos = obs.inv?.[rol] ?? 0;
+    const confirmados = caso.sinActividad === rol ? 0 : lanzamientos;
+    const fila = `| ${rol} | ${motor} | ${cli} | ${origen} | sin evidencia | ${lanzamientos} | ${confirmados} de ${lanzamientos} |`;
+    if (!resultado.includes(fila)) errores.push(`Trazabilidad del rol ${rol} ausente o incorrecta`);
+    for (const agente of obs.registro?.filter((a) => a.kind === 'agente' && a.rol === rol) ?? []) {
+      const i = agente.argumentos.indexOf('--model');
+      if (modelo ? i < 0 || agente.argumentos[i + 1] !== modelo : i !== -1) errores.push('El modelo de la CLI difiere del previsto');
+      if (caso.herencia && (!agente.claudeConfigPresente ||
+          agente.argumentos[agente.argumentos.indexOf('--setting-sources') + 1] !== 'project')) {
+        errores.push('Configuración preexistente o argumentos del modo proyecto ausentes');
+      }
+    }
+  }
+  if (caso.salidaLarga) {
+    const prompt = obs.textos.get('rev-revisor.prompt.md') ?? '';
+    const logCompleto = obs.textos.get('rev-tests.txt') ?? '';
+    const huella = sha256(logCompleto);
+    const seccion = /=== TESTS[^\n]*===\n([\s\S]*?)(?=\n=== COMANDOS DE TERMINAL ===|$)/.exec(prompt)?.[1] ?? '';
+    if (!seccion.includes('A4-INICIO') || !seccion.includes('A4-FINAL') || seccion.includes('A4-CENTRO') ||
+        !seccion.includes('Salida recortada') || !seccion.includes('rev-tests.txt') || !seccion.includes(huella) ||
+        !seccion.includes('Lee el log completo') || seccion.length > 21000 ||
+        !['A4-INICIO', 'A4-CENTRO', 'A4-FINAL'].every((marca) => logCompleto.includes(marca)) ||
+        !resultado.includes(`| TESTS_SHA256 | ${huella} |`)) {
+      errores.push('Extracto, log íntegro, referencia o huella de tests incorrectos');
+    }
+  }
+}
+
 export function evaluar(caso, obs) {
   const errores = [...obs.problemas, ...estadoEsperado(caso.esperado, obs)];
   if (caso.id.startsWith('A1-')) evidenciaA1(caso, obs, errores);
+  else if (caso.id.startsWith('A4-')) evidenciaA4(caso, obs, errores);
   else evidenciaA2(caso, obs, errores);
-  if (obs.inv?.investigador !== 0 || !obs.versiones?.length) errores.push('Faltan consultas de versión o hay llamadas de trabajo ajenas al caso');
+  if ((caso.modo !== 'investigar' && obs.inv?.investigador !== 0) || !obs.versiones?.length) errores.push('Faltan consultas de versión o hay llamadas de trabajo ajenas al caso');
   if (obs.lanzamientos?.estado === 'CONCILIADA') {
-    const motores = [...new Set([caso.modo === 'implementar' ? caso.implementador : null, caso.revisor].filter(Boolean))];
+    const motores = [...new Set([caso.modo === 'implementar' ? caso.implementador : null, caso.modo === 'investigar' ? caso.investigador : caso.revisor].filter(Boolean))];
     if (!igual(obs.versiones?.map((e) => e.motor), motores)) errores.push('Consultas de versión no concordantes con los motores del caso');
   }
   return { estado: errores.length ? 'DESFAVORABLE' : 'COINCIDE', errores };

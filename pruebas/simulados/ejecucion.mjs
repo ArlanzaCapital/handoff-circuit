@@ -123,7 +123,7 @@ function fabricarPlan(caso, ruta, componentes, rechazoFocal, dryRun = false) {
     .map(([fase, spec]) => [fase, `"${componentes.node.ruta}" "${componentes.agente.ruta}" --accion ${spec}`]));
   return {
     repo, wt, dirRun: path.join(ruta, 'runs', caso.id), cwd: [repo, wt], componentes, acciones, especificaciones: specs,
-    cache: caso.id === 'A2-CACHE', log: path.join(ruta, LOG_ARRANQUES), rechazo: path.join(ruta, 'rechazado'), rechazoFocal, dryRun,
+    cache: caso.id === 'A2-CACHE', falloPrevio: caso.falloPrevio, log: path.join(ruta, LOG_ARRANQUES), rechazo: path.join(ruta, 'rechazado'), rechazoFocal, dryRun,
   };
 }
 
@@ -164,7 +164,19 @@ function inicializar(caso, ruta, plan, env, puerta) {
   fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
   escribirNuevo(repo, 'README.md', '# Repositorio sintético\n');
   escribirNuevo(repo, 'src/app.js', 'export const x = 1;\n');
-  escribirNuevo(repo, '.gitignore', 'coverage/\n.claude/settings.json\n.claude/settings.local.json\n');
+  const configAgente = caso.configNueva === 'may-claude' ? '.Claude/settings.json'
+    : caso.configNueva === 'may-codex' ? '.CoDeX/config.toml'
+    : caso.fixtureConfig === 'retirada' ? '.codex/config.toml'
+    : caso.fixtureConfig ? '.claude/settings.json' : null;
+  const esAlta = Boolean(caso.configNueva && caso.configNueva !== 'renombre');
+  const esRenombre = caso.configNueva === 'renombre';
+  const crearConfig = () => {
+    fs.mkdirSync(path.dirname(path.join(repo, configAgente)));
+    escribirNuevo(repo, configAgente, configAgente.endsWith('.json') ? '{}\n' : '# Configuración sintética inerte\n');
+  };
+  escribirNuevo(repo, '.gitignore', 'coverage/\n' +
+    (configAgente?.toLowerCase() === '.claude/settings.json' ? '' : '.claude/settings.json\n') + '.claude/settings.local.json\n');
+  if (configAgente && !esAlta) crearConfig();
   const g = (...args) => {
     const r = git(ruta, plan, env, puerta, repo, args);
     if (r.status !== 0 || r.signal || r.error) throw new ParadaSeguridad('Falló la creación o la validación del repositorio sintético');
@@ -185,13 +197,22 @@ function inicializar(caso, ruta, plan, env, puerta) {
   if (caso.modo === 'revisar') {
     g('checkout', '-q', '-b', 'cand');
     fs.appendFileSync(path.join(repo, 'src/app.js'), 'export const y = 2;\n');
+    if (esAlta || esRenombre) {
+      if (esAlta) crearConfig();
+      else fs.renameSync(path.join(repo, configAgente), path.join(repo, 'src/config.json'));
+      g('add', '-A');
+    } else if (caso.fixtureConfig === 'modificada') fs.writeFileSync(path.join(repo, configAgente), '{ "synthetic": true }\n');
+    if (caso.fixtureConfig === 'retirada') fs.unlinkSync(path.join(repo, configAgente));
     g('commit', '-q', '-am', 'candidato sintético');
     candidato = g('rev-parse', 'HEAD');
     g('checkout', '-q', 'main');
   }
   if (g('remote') !== '') throw new ParadaSeguridad('El repositorio sintético tiene remotos');
-  const arbolEsperado = ['.gitignore', 'README.md', 'src/app.js', ''].join('\0');
   for (const ref of [baseline, ...(candidato ? [candidato] : [])]) {
+    const rutas = ['.gitignore', 'README.md', 'src/app.js'];
+    if (configAgente && (ref === baseline ? !esAlta : !esRenombre && caso.fixtureConfig !== 'retirada')) rutas.push(configAgente);
+    if (esRenombre && ref === candidato) rutas.push('src/config.json');
+    const arbolEsperado = rutas.sort().join('\0') + '\0';
     if (!/^[a-f0-9]{40}$/.test(ref) || g('ls-tree', '-r', '-z', '--name-only', ref) !== arbolEsperado) {
       throw new ParadaSeguridad('Árbol sintético distinto del inventario permitido');
     }
@@ -205,11 +226,19 @@ function escribirPacket(caso, plan, baseline, candidato) {
     comandoTests: plan.acciones.tests ?? null, comandoPreparacion: plan.acciones.preparacion ?? null,
     timeoutMinutos: { implementador: 2, revisor: 2, investigador: 2, tests: 1, preparacion: 1 },
   };
+  for (const motor of ['claude', 'codex']) {
+    if (caso.cfg?.[motor]) cfg[motor] = caso.cfg[motor];
+  }
   jsonNuevo(plan.repo, 'orquestador.config.json', cfg);
   const cab = ['---', `id: ${caso.id}`, `modo: ${caso.modo}`, `baseline: ${baseline}`];
   if (candidato) cab.push(`candidato: ${candidato}`);
   if (caso.modo === 'implementar') cab.push(`implementador: ${caso.implementador}`);
-  cab.push(`revisor: ${caso.revisor}`, `commit_policy: ${caso.commitPolicy}`, 'max_iteraciones: 2');
+  if (caso.modo === 'investigar') cab.push(`investigador: ${caso.investigador}`);
+  else cab.push(`revisor: ${caso.revisor}`);
+  for (const valor of [caso.prepararRevision].flat()) {
+    if (valor !== undefined) cab.push(`preparar_revision: ${valor}`);
+  }
+  cab.push(`commit_policy: ${caso.commitPolicy}`, 'max_iteraciones: 2');
   if (caso.verdictMap) cab.push(`verdict_map: ${caso.verdictMap}`);
   cab.push('---', '# OBJECTIVE', 'Prueba sintética.', '# SCOPE', 'Solo src/.', '# SUCCESS_CRITERIA', 'Existe src/nuevo.js.',
     '# STOP_CONDITIONS', 'Cualquier duda.', '');
@@ -420,7 +449,7 @@ function leerSi(ruta) {
 
 function corroborarLanzamientos(plan, env, caso, proceso) {
   const registros = leerRegistro(env.ORQ_SIM_LOG);
-  const motores = [...new Set([caso.modo === 'implementar' ? caso.implementador : null, caso.revisor].filter(Boolean))];
+  const motores = [...new Set([caso.modo === 'implementar' ? caso.implementador : null, caso.modo === 'investigar' ? caso.investigador : caso.revisor].filter(Boolean))];
   const versiones = registros.filter((e) => e.kind === 'version').map((e) => e.motor);
   const cotejo = conciliarLanzamientos(proceso, leerRegistro(plan.log), registros);
   if (versiones.join(',') !== motores.join(',') || cotejo.errores.length) {
@@ -469,7 +498,7 @@ function preservar(ruta, caso, dest, proceso, worktree, dryRun = false) {
   const ausencias = [];
   for (const f of ['invocaciones.jsonl', LOG_ARRANQUES, 'procesos-git.jsonl', 'rechazo-integrado.json', REGISTRO_A2]) {
     const bytes = leerSi(path.join(ruta, f));
-    if (bytes === null) { if (f !== 'rechazo-integrado.json' && (f !== REGISTRO_A2 || !dryRun)) ausencias.push(f); }
+    if (bytes === null) { if (f !== 'rechazo-integrado.json' && (f !== REGISTRO_A2 || (!dryRun && !caso.sinWorktree))) ausencias.push(f); }
     else escribirNuevo(dest, f, bytes);
   }
   const stdout = leerSi(path.join(ruta, 'orq-stdout.txt'));
@@ -504,17 +533,31 @@ export async function ejecutarCaso(caso, exp, componentes, campana) {
   let proceso = { codigo: null, senal: null, error: 'NO_ARRANCADO', timeout: null };
   let worktree = null;
   let dryRun = null;
+  let rechazoCabecera = null;
   try {
     const env = plan.env = entorno(plan, ruta, archivoPlan);
-    jsonNuevo(ruta, 'plan.json', plan);
     const puerta = crearPuerta(plan, (e) => registro(plan.log, { origen: 'harness', ...e }));
     const { baseline, candidato } = inicializar(caso, ruta, plan, env, puerta);
+    plan.commits = [baseline, candidato];
+    jsonNuevo(ruta, 'plan.json', plan);
     escribirPacket(caso, plan, baseline, candidato);
     jsonNuevo(ruta, 'escenario.json', caso.agente);
     campana.vigente();
     puerta.preflight(plan.repo, env);
-    const antes = plan.dryRun ? fotoDryRun(ruta, plan) : null;
+    const antes = plan.dryRun || caso.rechazoCabecera ? fotoDryRun(ruta, plan) : null;
     proceso = await ejecutarProceso(ruta, plan, env, campana);
+    if (caso.rechazoCabecera) {
+      const despues = fotoDryRun(ruta, plan);
+      const invocaciones = fs.existsSync(env.ORQ_SIM_LOG) ? leerRegistro(env.ORQ_SIM_LOG) : [];
+      const { errores, conciliadas } = conciliarLanzamientos(proceso, leerRegistro(plan.log), invocaciones, { soloValidacion: true });
+      const diagnostico = (leerSi(path.join(ruta, 'orq-stderr.txt'))?.toString('utf8') ?? '').trim();
+      const integridad = JSON.stringify(antes) === JSON.stringify(despues);
+      rechazoCabecera = { antes, despues, integridad, proceso, diagnostico, errores, conciliadas,
+        cumple: integridad && !despues.worktree && !despues.resultados &&
+          proceso.codigo === 2 && !proceso.senal && !proceso.error && !proceso.timeout && !proceso.interrupcion &&
+          diagnostico === `STOP: ${caso.rechazoCabecera}` && !errores.length };
+      return { rechazoCabecera };
+    }
     if (plan.dryRun) {
       const despues = fotoDryRun(ruta, plan);
       const invocaciones = leerRegistro(env.ORQ_SIM_LOG);
@@ -552,10 +595,13 @@ export async function ejecutarCaso(caso, exp, componentes, campana) {
         return `## ${titulo}\n${r.status === 0 ? (r.stdout.trimEnd() || '(vacío)') :
           `ERROR_GIT (código ${r.status}): ${r.stderr?.trim() ?? ''}`}\n`;
       }).join('\n');
+    } else if (caso.sinWorktree) {
+      worktree = '(el worktree no existe)\n';
     }
   } finally {
     try {
-      preservar(ruta, caso, dest, proceso, worktree, plan.dryRun);
+      preservar(ruta, caso, dest, proceso, worktree, plan.dryRun || Boolean(caso.rechazoCabecera));
+      if (rechazoCabecera) jsonNuevo(dest, 'rechazo-cabecera.json', rechazoCabecera);
       if (dryRun) jsonNuevo(dest, 'dry-run.json', dryRun);
     }
     catch {

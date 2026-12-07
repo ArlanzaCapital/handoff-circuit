@@ -46,8 +46,8 @@ El diagrama simplifica el modo implementar; omite paradas anticipadas y errores.
 | Modo (valor del packet) | Función |
 | --- | --- |
 | `implementar` | Crear un candidato, ejecutar los tests configurados y solicitar revisión. Reintentar cuando proceda, dentro del límite de iteraciones. |
-| `revisar` | Revisar un commit candidato frente a un baseline, sin bucle de implementación. La preparación y los tests configurados pueden ejecutarse. |
-| `investigar` | Pedir a un agente de solo lectura que investigue un baseline y emita un informe. En 2.2.1 puede ejecutarse la preparación configurada. |
+| `revisar` | Revisar un commit candidato frente a un baseline, sin bucle de implementación. Ejecuta los tests configurados. La preparación requiere `preparar_revision: true`. |
+| `investigar` | Pedir a un agente de solo lectura que investigue un baseline y emita un informe. El orquestador omite la preparación y los tests. |
 
 ## Requisitos
 
@@ -88,7 +88,7 @@ Sitúate en la raíz de tu proyecto de confianza. Crea su `orquestador.config.js
 }
 ```
 
-Usa `npm test` únicamente si el proyecto dispone del comando y confías en lo que ejecuta. Configura expresamente la preparación cuando sea necesaria. Para evitar ejecutar la preparación y los tests configurados en investigar, fija ambos comandos en `null` e inspecciona aparte la configuración de agentes y el entorno. Esto no aísla al agente.
+Usa `npm test` únicamente si el proyecto dispone del comando y confías en lo que ejecuta. Si un packet de revisión necesita la preparación configurada, declara `preparar_revision: true`. Investigar omite ambos comandos configurados y registra su omisión. Revisa la configuración de agentes del baseline y el entorno antes de usar el investigador.
 
 Prioridad de configuración: `--config` explícito; en su ausencia, archivo en la raíz del proyecto; después, archivo junto al script. Si ninguno existe, se usan los valores internos por defecto. Consulta la [configuración de ejemplo](orquestador.config.json).
 
@@ -157,7 +157,8 @@ Utiliza las claves literales del packet que aparecen abajo, los nombres de modos
 | `modo` | `implementar`, `revisar`, `investigar`. |
 | `baseline` | SHA completo en ejecución real. Las referencias mutables como `HEAD` o `main` solo se admiten en dry-run. |
 | `candidato` | SHA completo del commit candidato en revisar. |
-| `implementador`, `revisor`, `investigador` | `claude` o `codex`, según el modo. Usar motores distintos es una decisión humana; el mismo motor genera un aviso en consola en implementar. |
+| `preparar_revision` | Solo en `revisar`. Opcional, por defecto `false`. Admite una sola aparición de `true` o `false` sin comillas. `true` habilita el comando de preparación configurado. La aprobación humana sigue su propio procedimiento. |
+| `implementador`, `revisor`, `investigador` | `claude` o `codex`, según el modo. Usar motores distintos es una decisión humana; en implementar se registra el uso del mismo motor como revisión no cruzada. |
 | `max_iteraciones` | Máximo de iteraciones de implementación (2 por defecto en la configuración incluida). |
 | `commit_policy` | `none`: prepara el candidato en el índice sin commit. `orchestrator`: el script crea commits en la rama del handoff al registrar cambios. Ninguna política integra ni hace push automáticamente. |
 | `verdict_map` | Entradas opcionales separadas por comas: `ETIQUETA=pass`, `ETIQUETA=retry`, `ETIQUETA=stop`. El mapa propio debe incluir al menos una acción `pass` y una `stop`. |
@@ -207,6 +208,10 @@ worktree-estado-final.txt
 manifiesto.sha256
 ```
 
+`resultado.md` registra roles previstos, consultas de versión de las CLI, si el orquestador solicitó un modelo, lanzamientos iniciados, actividad confirmada de la CLI y si la revisión fue cruzada. El modelo efectivo figura sin evidencia. En Windows, un lanzamiento iniciado registra el arranque del intérprete que invoca la CLI. El informe cubre los STOP anticipados desde que existen la carpeta de ejecución y el log.
+
+Con más de 20.000 unidades UTF-16 de salida de tests, el prompt conserva el principio y el final e indica el tramo central omitido. Incluye la ruta y el SHA-256 del log completo y pide al revisor que lo lea antes de decidir. El log y su entrada en el manifiesto se conservan íntegros.
+
 Pueden existir otros archivos de preparación, stderr, investigación y revisión. Los diffs grandes se conservan, pero no se insertan íntegros en el prompt del revisor por encima del límite configurado (120.000 caracteres por defecto).
 
 </details>
@@ -226,15 +231,15 @@ El informe propone comandos de integración cuando se acepta una implementación
 **Es un coordinador de flujo de trabajo, no un sandbox ni una frontera de seguridad.** Utilízalo únicamente con repositorios, comandos y un entorno de confianza, adecuados para los datos expuestos a agentes y subprocesos.
 
 - La preparación y los tests configurados se ejecutan localmente con los permisos de quien lanza el script. Los subprocesos de agentes, la preparación y los tests heredan el entorno del proceso, que puede contener credenciales. La preparación y los tests pueden leer/escribir fuera del worktree o utilizar la red. Los permisos de las herramientas del agente no limitan estos comandos.
-- En 2.2.1 también puede ejecutarse preparación en revisar e investigar. No presupongas que los roles de agente de solo lectura convierten la preparación del proyecto en solo lectura. Inspecciona los comandos de preparación y tests antes de autorizar una ejecución.
+- En revisar, inspecciona los tests configurados y cualquier preparación habilitada en el packet antes de autorizar la ejecución. Investigar omite ambos comandos y aplica las restricciones de solo lectura de la CLI. Su aplicación depende de la plataforma y de la configuración.
 - El script solicita permisos por rol a las CLI, restringe integraciones de agentes y comprueba ciertas condiciones Git y de configuración. Su aplicación efectiva depende de la CLI, la configuración y la plataforma. Las reglas de herramientas de Claude en Windows no son un sandbox del sistema operativo. Las lecturas de los agentes pueden exceder el worktree; Codex puede conservar acceso a directorios temporales. No presupongas aislamiento del sistema de archivos, red o credenciales.
 - Las instrucciones de alcance, prohibiciones, conservación de tests y condiciones de parada requieren obediencia de los agentes y examen humano. El script no impone mecánicamente todas las instrucciones. Revisa tú los cambios en tests, `CLAUDE.md` y `AGENTS.md`.
-- La copia principal se comprueba al final y las discrepancias se informan; no es prevención. Los cambios del packet original durante la ejecución se informan en `resultado.md`; el script utiliza los bytes leídos al arrancar. Usar el mismo motor genera un aviso solo en consola, no en `resultado.md`. Ninguno de estos avisos provoca STOP automáticamente.
+- La copia principal se comprueba al final y las discrepancias se informan; no es prevención. Los cambios del packet original durante la ejecución se informan en `resultado.md`; el script utiliza los bytes leídos al arrancar. Usar el mismo motor queda registrado en consola y en `resultado.md` y no provoca STOP.
 - Un veredicto favorable no constituye una auditoría de seguridad, una prueba de integridad completa del candidato ni una garantía de que el juicio del modelo sea correcto. Examina siempre el candidato exacto y sus evidencias.
 - Cada llamada de trabajo a un agente inicia una sesión nueva. Las iteraciones consumen cupo del proveedor. Los timeouts y el mecanismo de interrupción intentan detener los procesos activos; no presupongas el cierre de todos los posibles descendientes ni que un cierre abrupto siempre deje informe.
 
 <details>
-<summary>Controles técnicos y notas de configuración (2.2.1)</summary>
+<summary>Controles técnicos y notas de configuración</summary>
 
 | Tipo | Interpretación |
 | --- | --- |
@@ -246,7 +251,7 @@ El informe propone comandos de integración cuando se acepta una implementación
 
 - **Claude:** `dontAsk` con lista explícita de herramientas; `Edit(/**)` para el implementador, comandos adicionales del implementador desde configuración, sin Edit/Write para revisar e investigar. Las reglas Bash se replican a PowerShell. El script solicita `--strict-mcp-config` y `--setting-sources project`, excluyendo las fuentes de configuración user/local de esas llamadas. La configuración de proyecto sigue siendo relevante. El modelo se selecciona mediante `claude.modelo` si se especifica.
 - **Codex:** `workspace-write` en implementar, solicitando desactivar red y no añadir raíces con escritura; `read-only` en revisar/investigar. Plugins, apps y búsqueda web se desactivan por argumentos. El script consulta `codex mcp list --json` y solicita desactivar los servidores MCP habilitados; si no puede obtener la lista, detiene la llamada. Configura `codex.modelo` si es necesario.
-- **Comprobaciones Git/configuración:** SHA completos, destinos y ramas de ejecución únicos y comprobaciones de cambios de HEAD durante la implementación y de modificaciones de configuración de agentes (`.claude/`, `.codex/`). Revisar comprueba cambios de esas carpetas en el candidato antes de su flujo de revisión/tests, pero no constituye una barrera general previa a la preparación ni una comprobación de aislamiento completo.
+- **Comprobaciones Git/configuración.** Revisar coteja los dos commits y detiene la ejecución ante altas, bajas u otros cambios en `.claude/` o `.codex/` antes de materializar el candidato. Los tres modos comprueban el worktree nuevo antes de la preparación, los tests o la llamada de trabajo al agente. Se conservan las comprobaciones posteriores de identidad. Las raíces de configuración se comparan sin distinguir mayúsculas en todas las plataformas, incluso en sistemas de archivos sensibles a mayúsculas. Los hooks, skills y comandos heredados pueden invocar archivos que el candidato puede modificar. Confiar en la configuración del baseline resulta insuficiente cuando ejecuta código bajo control del candidato. Los tests configurados también pueden ejecutar código del candidato con la preparación desactivada. Consulta la [nota de migración](docs/MIGRACION-A4.md).
 - **Evidencia y decisiones:** los tests configurados los ejecuta el script; su salida es evidencia de ese comando, no prueba de una batería de confianza. Límites de iteración, timeouts y reglas de transición son estructurales; clasificación de hallazgos y cumplimiento del alcance dependen del modelo. La separación del worktree es estructural; la comprobación final de la copia principal es informativa. Aprobar y elegir motores independientes son procedimientos humanos.
 - **Windows:** no modifiques ajustes globales de Claude/Codex, reglas de permisos, política de ejecución ni modo de sandbox solo para conseguir que una ejecución pase. Consulta la documentación de tu versión exacta de CLI. Respeta las solicitudes de aprobación de la plataforma. Mantén acotados los comandos permitidos y ejecútalos por separado.
 

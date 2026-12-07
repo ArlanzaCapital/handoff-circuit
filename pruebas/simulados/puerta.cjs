@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { sha256, mismaRuta, rutaCanonica } = require('./integridad.cjs');
-const { comandosIndice, PREFIJO } = require('./observador-a2.cjs');
+const { comandosIndice, compararCommits, PREFIJO } = require('./observador-a2.cjs');
 
 function esIgual(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 
@@ -44,11 +44,12 @@ function gitPermitido(args, cwd, env, plan, temporal, entrada) {
   if (plan.dryRun) return false;
   if (exacta('status', '--porcelain=v1', '--untracked-files=all')) return true;
   if (repo) {
-    return exacta('symbolic-ref', '--short', '-q', 'HEAD') ||
+    return exacta('symbolic-ref', '--short', '-q', 'HEAD') || compararCommits(plan, args) ||
       (sha(args[5]) && exacta('worktree', 'add', '--quiet', '--detach', plan.wt, args[5])) ||
       (sha(args[6]) && exacta('worktree', 'add', '--quiet', '-b', 'handoff/' + path.basename(plan.wt), plan.wt, args[6])) ||
       (sha(args[2]) && sha(args[3]) && exacta('diff', '--name-only', args[2], args[3], '--', '.claude', '.codex'));
   }
+  if (exacta('symbolic-ref', '--short', '-q', 'HEAD')) return true;
   if (exacta('add', '-A') || exacta('write-tree') || exacta('ls-files', '--stage', '-z') ||
       exacta('config', 'user.email')) return true;
   if (args[0] === 'diff') {

@@ -46,8 +46,8 @@ The diagram simplifies the implementation mode; early stops and errors are omitt
 | Mode (packet value) | What it does |
 | --- | --- |
 | `implementar` | Create a candidate, run configured tests and request a review. Retry within the iteration limit when appropriate. |
-| `revisar` | Review a specified candidate commit against a baseline, without an implementation loop. Configured preparation and tests can still execute. |
-| `investigar` | Ask a read-only agent to investigate a baseline and produce a report. Configured preparation can still execute in 2.2.1. |
+| `revisar` | Review a specified candidate commit against a baseline, without an implementation loop. Configured tests run. Preparation requires `preparar_revision: true`. |
+| `investigar` | Ask a read-only agent to investigate a baseline and produce a report. The orchestrator skips preparation and tests. |
 
 ## Requirements
 
@@ -88,7 +88,7 @@ Change to the root of your trusted project. Create a project-specific `orquestad
 }
 ```
 
-Only use `npm test` if the project actually has that command and you trust what it executes. Configure preparation explicitly when required. To avoid configured preparation and test execution in investigation mode, set both commands to `null` and inspect the agent configuration and environment separately. This does not sandbox the agent.
+Only use `npm test` if the project actually has that command and you trust what it executes. Set `preparar_revision: true` in review packets that require configured preparation. Investigation skips both configured commands and records the omissions. Review the baseline's agent configuration and environment before using the investigator.
 
 Configuration lookup: explicit `--config`, otherwise the project-root file, otherwise the file next to the script. If none exists, the built-in defaults apply. See the [example configuration](orquestador.config.json).
 
@@ -157,7 +157,8 @@ Use the literal packet keys shown below, the Spanish mode names and the `VEREDIC
 | `modo` | `implementar`, `revisar`, `investigar`. |
 | `baseline` | Full commit SHA for a real run. Mutable refs such as `HEAD` or `main` are accepted only in dry runs. |
 | `candidato` | Full candidate commit SHA in review mode. |
-| `implementador`, `revisor`, `investigador` | `claude` or `codex`, according to the mode. Different engines are a human choice; the same engine produces a console warning in implementation mode. |
+| `preparar_revision` | Review mode only. Optional, defaults to `false`. Accepts one unquoted `true` or `false`. `true` opts in to the configured preparation command. Human approval is a separate procedure. |
+| `implementador`, `revisor`, `investigador` | `claude` or `codex`, according to the mode. Different engines are a human choice; the same engine is reported as a non-cross-engine review in implementation mode. |
 | `max_iteraciones` | Maximum implementation iterations (default 2 with the shipped configuration). |
 | `commit_policy` | `none`: stage the candidate without a commit. `orchestrator`: the script creates commits in the handoff branch when changes are registered. Neither merges or pushes automatically. |
 | `verdict_map` | Optional comma-separated `LABEL=pass`, `LABEL=retry`, `LABEL=stop` entries. A custom map must include at least one `pass` and one `stop` action. |
@@ -207,6 +208,10 @@ worktree-estado-final.txt
 manifiesto.sha256
 ```
 
+`resultado.md` records planned roles, CLI version checks, whether the orchestrator requested a model, initiated launches, confirmed CLI activity and whether the review used different engines. It marks effective models as unverified. On Windows, an initiated launch records the shell that invokes the CLI. The report records early STOPs once the run directory and log exist.
+
+For test output above 20,000 UTF-16 code units, the reviewer prompt keeps the beginning and end and identifies the omitted middle. It gives the full log path and SHA-256 and directs the reviewer to read that log before deciding. The stored test log and its manifest entry contain the full recorded output.
+
 Additional preparation, stderr, investigation and review-mode files may be present. Large diffs are saved but not inserted in full into the reviewer prompt above the configured limit (120,000 characters by default).
 
 </details>
@@ -226,15 +231,15 @@ The report provides suggested integration commands for an accepted implementatio
 **This is a workflow coordinator, not a sandbox or security boundary.** Use it only with trusted repositories, commands and an environment appropriate for the data exposed to agents and subprocesses.
 
 - Preparation and configured tests execute locally with the launching user's permissions. The agent subprocesses, preparation and tests inherit the process environment, which may contain credentials. Preparation and tests may read/write beyond the worktree or use the network. Agent-tool restrictions do not constrain these commands.
-- In 2.2.1, preparation can also run in review and investigation modes. Do not rely on read-only agent roles to make project setup read-only. Inspect preparation and test commands before authorizing any execution.
+- In review, inspect configured tests and any preparation enabled in the packet before authorizing execution. Investigation removes these two command launches. The investigator still uses the CLI's read-only role restrictions. Those restrictions depend on the platform and configuration.
 - The script requests role-specific permissions from the CLIs, restricts agent integrations and checks certain Git/configuration conditions. Their actual enforcement depends on the CLI, configuration and platform. Claude's Windows tool rules are not an OS sandbox. Agent reads can extend beyond the worktree; Codex can retain access to temporary directories. Do not assume filesystem, network or credential isolation.
 - Instructions about scope, prohibited changes, test preservation and stop conditions require agent compliance and human scrutiny. The script does not mechanically enforce every instruction. Review changes to tests, `CLAUDE.md` and `AGENTS.md` yourself.
-- The main checkout is checked at the end and discrepancies are reported; this is not prevention. The original packet changing during a run is reported in `resultado.md`; the script uses the bytes read at startup. Using the same engine generates a console warning only, not an entry in `resultado.md`. None of these warnings automatically triggers STOP.
+- The main checkout is checked at the end and discrepancies are reported; this is not prevention. The original packet changing during a run is reported in `resultado.md`; the script uses the bytes read at startup. Using the same engine is recorded in the console and in `resultado.md`. It does not trigger STOP.
 - A successful verdict is not a security audit, proof of complete candidate integrity or guarantee that the model's judgment is correct. Always inspect the exact candidate and supporting evidence.
 - Every working agent call starts a new session. Iterations consume provider usage. Timeouts and interruption handling attempt to stop active processes; do not assume all possible descendants are terminated or a report is always produced after an abrupt exit.
 
 <details>
-<summary>Technical controls and configuration notes (2.2.1)</summary>
+<summary>Technical controls and configuration notes</summary>
 
 | Type | Interpretation |
 | --- | --- |
@@ -246,7 +251,7 @@ The report provides suggested integration commands for an accepted implementatio
 
 - **Claude:** `dontAsk` with an explicit allowlist; `Edit(/**)` for the implementer, extra implementer commands from configuration, no Edit/Write for review and investigation. Bash tool rules are mirrored to PowerShell. The script requests `--strict-mcp-config` and `--setting-sources project`, excluding user/local settings sources from these calls. Project configuration is still relevant. The model is selected via `claude.modelo` if specified.
 - **Codex:** `workspace-write` for implementation with network access disabled and no extra writable roots requested; `read-only` for review/investigation. Plugin/app features and web search are disabled by arguments. The script queries `codex mcp list --json` and requests disabling enabled MCP servers; inability to obtain the list stops the call. Configure `codex.modelo` if necessary.
-- **Git/config checks:** complete commit SHAs, unique run/branch destinations and checks for HEAD changes during implementation and modifications to agent configuration (`.claude/`, `.codex/`). Review mode checks candidate changes to these directories before its review/tests flow, but this is not a general pre-preparation barrier or complete isolation check.
+- **Git/config checks:** review mode compares the two commits for additions, removals and other changes under `.claude/` and `.codex/` before checking out the candidate. All modes check the newly created worktree before preparation, tests or a working agent. The existing later identity checks remain in place. Agent configuration roots are matched case-insensitively on every platform, including case-sensitive filesystems. Inherited hooks, skills and commands can call files the candidate can change. Trusting the baseline configuration alone is insufficient when it executes candidate-controlled code. Configured tests can also execute candidate code with preparation disabled. See the [migration note](docs/MIGRACION-A4.md).
 - **Evidence and decisions:** configured tests run through the script; the recorded output is evidence of that command, not proof of a trustworthy test suite. Iteration limits, timeouts and transition rules are structural; classification of findings and compliance with scope remain model-dependent. Worktree separation is structural, while the final main-checkout check is informational. Approval and choosing independent engines are human procedures.
 - **Windows:** do not change global Claude/Codex settings, permission rules, execution policy or sandbox mode merely to make a run pass. Consult the documentation for your exact installed CLI version. Respect the platform's approval prompts. Keep the allowed commands narrow and execute them separately.
 

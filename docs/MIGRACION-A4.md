@@ -1,0 +1,10 @@
+# Migración de A4
+
+La versión 3.0.0 es el objetivo de consolidación. La publicación y el cambio de VERSION y CHANGELOG requieren una decisión posterior.
+
+- **Packets de revisión.** Si un packet anterior dependía del comando de preparación, añade `preparar_revision: true` a su cabecera. La opción admite un único booleano literal sin comillas y su valor por defecto es `false`. Los tests configurados siguen ejecutándose y pueden invocar código del candidato. Si necesitan dependencias, revisa su preparación antes de volver a ejecutar el packet.
+- **Investigación.** El control preventivo del worktree puede devolver STOP antes del investigador. La preparación y los tests configurados se omiten.
+- **IDs y reintentos.** Un STOP posterior a la creación del directorio de resultados consume el id aunque todavía no exista un worktree. Un fallo de consulta de versión de la CLI o un rechazo del cotejo de commits son ejemplos. Conserva el expediente y usa otro id al reintentar. Los rechazos de validación anteriores a la creación de resultados siguen apareciendo en consola.
+- **Lectores de informes.** `resultado.md` distingue worktree y rama previstos de los recursos acreditados. La sección de motores añade actividad confirmada por rol y diferencia un modelo solicitado de un modelo efectivo. La actividad sin confirmar queda indeterminada.
+- **Identidad.** `VERIFICACION_IDENTIDAD` también aparece en investigar. El valor puede contener `comparación de commits` y `previa`; `preparación` corresponde al control posterior cuando ese comando se ejecuta. Los scripts que consumen el informe deben aceptar fases nuevas y `No realizada` ante un STOP temprano.
+- **Configuración heredada.** Las raíces se comparan sin distinguir mayúsculas incluso donde el sistema de archivos sí las distingue. Es una elección conservadora para impedir que el mismo candidato pase en un sistema sensible a mayúsculas y llegue a cargar configuración en otro que las equipara. Sigue pendiente decidir el tratamiento de hooks, skills y comandos heredados que puedan ejecutar archivos del candidato.

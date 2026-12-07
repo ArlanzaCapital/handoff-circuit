@@ -4,7 +4,7 @@ const cp = require('node:child_process');
 const { syncBuiltinESMExports } = require('node:module');
 const { crearPuerta } = require('./puerta.cjs');
 const { mismaRuta } = require('./integridad.cjs');
-const { observarIdentidad } = require('./observador-a2.cjs');
+const { compararCommits, observarIdentidad } = require('./observador-a2.cjs');
 
 function detener() {
   process.stderr.write('Se detuvo el proceso por pérdida de una garantía de lanzamiento.\n');
@@ -42,7 +42,17 @@ try {
         ...(metodo === 'spawnSync' ? { timeout: 15000, encoding: opciones.encoding, input: opciones.input,
           maxBuffer: 8 * 1024 * 1024 } : {}),
       });
-      if (metodo === 'spawnSync' && comando === 'git') observador.despues(args);
+      if (metodo === 'spawnSync' && comando === 'git') {
+        observador.despues(args);
+        // Fallo de lectura acotado, sin cambiar el índice ni las opciones delegadas.
+        if (plan.falloPrevio === 'comparacion' && compararCommits(plan, args)) {
+          return { ...resultado, status: 1, stdout: '', stderr: 'fallo sintético en el cotejo entre commits' };
+        }
+        if (plan.falloPrevio === 'git' && observador.temporal() &&
+            JSON.stringify(args.slice(-3)) === '["ls-files","-v","-z"]') {
+          return { ...resultado, status: 1, stdout: '', stderr: 'fallo sintético en la comprobación previa' };
+        }
+      }
       return resultado;
     };
   }

@@ -8,7 +8,7 @@ const fases = { version: 'version', 'mcp-list': 'mcp', agente: 'agente' };
 const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const absoluta = (ruta) => typeof ruta === 'string' && path.isAbsolute(ruta);
 
-export function conciliarLanzamientos(proceso, traza, invocaciones, { permitirRechazo = false } = {}) {
+export function conciliarLanzamientos(proceso, traza, invocaciones, { permitirRechazo = false, soloValidacion = false } = {}) {
   const errores = [];
   if (!proceso || !Number.isInteger(proceso.pid) || proceso.pid <= 0 ||
       ![proceso.ruta, proceso.git, proceso.script, proceso.precarga, proceso.cwd].every(absoluta)) {
@@ -17,7 +17,7 @@ export function conciliarLanzamientos(proceso, traza, invocaciones, { permitirRe
   if (!Array.isArray(traza) || !traza.length || traza.some((e) => !e || !['harness', 'orquestador'].includes(e.origen))) {
     return { errores: ['Registro de lanzamientos ausente, vacío o inválido'] };
   }
-  if (!Array.isArray(invocaciones) || !invocaciones.length || invocaciones.some((e) => !e || e.inesperada)) {
+  if (!Array.isArray(invocaciones) || (!soloValidacion && !invocaciones.length) || invocaciones.some((e) => !e || e.inesperada)) {
     return { errores: ['Invocaciones insuficientes o inválidas para conciliar los lanzamientos'] };
   }
   const bin = path.dirname(proceso.script);
@@ -66,7 +66,10 @@ export function conciliarLanzamientos(proceso, traza, invocaciones, { permitirRe
 
   const lanzamientos = admitidas.filter((e) => e.fase !== 'nativo');
   const cli = invocaciones.filter((e) => e.kind === 'accion' || Object.hasOwn(fases, e.kind));
-  if (!cli.length || lanzamientos.length !== cli.length) errores.push('Cantidad de lanzamientos e invocaciones no concordante');
+  if (soloValidacion && (invocaciones.length || admitidas.length !== 1 || admitidas[0]?.metodo !== 'spawnSync' ||
+      admitidas[0]?.fase !== 'nativo' || !igual(admitidas[0]?.args, ['rev-parse', '--show-toplevel']) ||
+      !mismaRuta(admitidas[0]?.cwd, proceso.cwd))) errores.push('Actividad posterior a la validación de cabecera');
+  if ((!soloValidacion && !cli.length) || lanzamientos.length !== cli.length) errores.push('Cantidad de lanzamientos e invocaciones no concordante');
   for (const [i, d] of lanzamientos.entries()) {
     const e = cli[i];
     if (!e) break;
