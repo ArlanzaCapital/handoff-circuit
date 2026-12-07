@@ -1,181 +1,304 @@
-# orquestador-handoffs
+# HandoffCircuit
 
-**Orquestador determinista de handoffs entre Claude Code y Codex.**
-Un único script de Node, sin dependencias, que convierte una orden de trabajo escrita (*execution packet*) en:
+**Let AI write the code. Keep the workflow deterministic.**
 
+A lightweight, dependency-free Node.js orchestrator for Claude Code and Codex. Turn a structured execution packet into a workflow of implementation, testing, cross-review and verifiable evidence — without adding another AI to manage your agents.
+
+You define the task. The agents do the work. The orchestrator applies explicit rules. You decide what gets merged.
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-334155)](LICENSE) [![Node.js](https://img.shields.io/badge/Node.js-18%2B-334155)](#requirements) [![Runtime dependencies](https://img.shields.io/badge/runtime_dependencies-0-334155)](#why-handoffcircuit)
+
+**English** · [Español](README.es.md) · [Quick start](#quick-start) · [Limits](#security-and-known-limits)
+
+Formerly **Orquestador Handoffs** (same project and history).
+
+> **Current code: 2.2.1.** The CLI, packet keys and generated reports use Spanish. The orchestrator is under active development; the [security and reliability work](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) is not yet complete.
+
+## Why HandoffCircuit?
+
+- **Deterministic workflow:** explicit rules govern when to continue, retry or stop. Model outputs themselves are not deterministic.
+- **Cross-review:** Claude Code can implement and Codex can review, or vice versa. A separate review is not proof of correctness.
+- **Evidence-first:** keep the packet, diffs, configured test output, agent responses and SHA-256 manifests.
+- **Zero external runtime dependencies:** a single Node.js script, using Git and your installed agent CLIs.
+- **Human-controlled integration:** the orchestrator does not automatically merge or push changes.
+
+## How it works
+
+```mermaid
+flowchart TD
+    P[Human-approved packet and configuration] --> W[Separate Git worktree]
+    W --> S[Optional preparation]
+    S --> I[Implementer: Claude Code or Codex]
+    I --> T[Configured tests]
+    T -->|Pass or not configured| R[Separate read-only review role]
+    T -->|Failure| D{Fixed transition rules}
+    R --> D
+    D -->|Retry and iterations remain| I
+    D -->|Finish or stop| E[Report, evidence and hashes]
+    E --> H[Human inspects and decides]
 ```
-worktree aislado → implementador → tests → revisor independiente (solo lectura) → informe + manifiesto de hashes
-```
 
-Las decisiones de aprobar, reintentar o parar las toma una tabla fija, no otra IA. El orquestador **nunca integra cambios**: la última palabra es siempre del humano.
+The diagram simplifies the implementation mode; early stops and errors are omitted. It is a conceptual workflow, not a recording of an execution. Tests only run when configured. The worktree separates working copies; it is **not an operating-system sandbox**.
 
-> Documentación en español. Probado en Windows (PowerShell) con Claude Code 2.1.296 y Codex CLI 0.159.1. Pensado también para macOS y Linux.
+| Mode (packet value) | What it does |
+| --- | --- |
+| `implementar` | Create a candidate, run configured tests and request a review. Retry within the iteration limit when appropriate. |
+| `revisar` | Review a specified candidate commit against a baseline, without an implementation loop. Configured preparation and tests can still execute. |
+| `investigar` | Ask a read-only agent to investigate a baseline and produce a report. Configured preparation can still execute in 2.2.1. |
 
-## Por qué
+## Requirements
 
-Trabajar con varias IAs suele acabar en hacer de mensajero: copiar la tarea a un agente, copiar su resultado a otro para que lo revise, volver… Este script elimina ese copiar y pegar sin ceder el control:
+- Node.js 18 or later (minimum documented for 2.2.1) and Git.
+- [Claude Code](https://code.claude.com) and/or [Codex CLI](https://developers.openai.com/codex), authenticated and available on your `PATH`. Cross-review between the two requires both.
+- A trusted Git repository and explicitly reviewed preparation/test commands. Use a disposable project for your first run.
 
-- **Una IA no coordina a otras IAs.** Enviar, esperar, reenviar y recopilar son tareas mecánicas; las hace un script con reglas fijas.
-- **La autoridad la imponen los permisos, no el prompt.** El revisor no puede escribir; el implementador no puede hacer commit y sus herramientas de edición están limitadas a su copia de trabajo (los subprocesos que lanza, como los tests, no; ver [Limitaciones conocidas](#limitaciones-conocidas)).
-- **Todo queda registrado.** Qué se pidió, qué se hizo, qué dijeron los tests y qué opinó el revisor, con hashes SHA-256 de cada pieza.
-- **Revisión cruzada real.** Claude implementa y Codex revisa, o al revés, cambiando una línea.
+Historical real-CLI checks were performed on Windows with PowerShell, Claude Code 2.1.296 and Codex CLI 0.159.1. Compatibility with other versions, configurations and operating systems is not guaranteed. macOS and Linux are intended targets, not a current full real-CLI compatibility certification. Agent calls consume your own provider usage allowance; this project does not include free model access.
 
-## Requisitos
+## Quick start
 
-- Node 18 o posterior y Git.
-- [Claude Code](https://code.claude.com) y/o [Codex CLI](https://developers.openai.com/codex), con sesión iniciada. Solo hace falta el que vayas a usar en cada rol.
+Start with a trusted, disposable checkout. **Do not run preparation, tests or agents over untrusted code or in an environment containing sensitive data you cannot expose.** Read [Security and known limits](#security-and-known-limits) first.
 
-## Inicio rápido
+### 1. Get the script
 
-1. Copia `orquestar.mjs` y `orquestador.config.json` a una carpeta de herramientas, por ejemplo `C:\herramientas\orquestador\`.
-2. Pon un `orquestador.config.json` en la raíz de tu proyecto con su comando de tests y su preparación (`npm ci`, etc.). Si no hay uno en el proyecto, se usa el que está junto al script; también puedes pasarlo con `--config`.
-3. Crea un packet a partir de `plantilla-packet.md` en `handoffs\<id>\packet.md` dentro de tu proyecto, con el SHA actual como baseline (`git rev-parse HEAD`).
-4. Ejecuta:
+Clone this repository into a tools directory outside the project you intend to use. Review the revision you install and record its full commit SHA. No `npm install` is required for the orchestrator itself.
+
+For example, from your tools directory in PowerShell:
 
 ```powershell
-node C:\herramientas\orquestador\orquestar.mjs handoffs\012\packet.md --dry-run
-node C:\herramientas\orquestador\orquestar.mjs handoffs\012\packet.md
+git clone https://github.com/ArlanzaCapital/handoff-circuit.git
+$O = (Resolve-Path .\handoff-circuit\orquestar.mjs).Path
+$Tools = Split-Path $O
+git -C $Tools rev-parse HEAD
 ```
 
-5. Lee `resultado.md`. Con **PASS**, revisa el cambio e intégralo tú (el informe trae los comandos). Con **STOP** o **FAIL**, decide el siguiente paso.
+Keep `orquestar.mjs` and its configuration under your control. Read the supplied `orquestador.config.json`: it contains example npm preparation and test commands, not safe universal defaults for every project.
 
-`--dry-run` lo valida todo sin crear nada y te dice el SHA que tienes que poner si usaste `main`.
+### 2. Set the project configuration
 
-Para validar la instalación en tu equipo antes de usarlo en un proyecto real, sigue [`pruebas/PRUEBA-WINDOWS.md`](pruebas/PRUEBA-WINDOWS.md).
+Change to the root of your trusted project. Create a project-specific `orquestador.config.json`, or use an explicit `--config` file. For an existing Node project with a reviewed test suite, a small starting example is:
 
-¿Primera vez? Lee la [guía](docs/GUIA.md): qué es, cómo trabaja y cómo usarlo bien, con ejemplos.
+```json
+{
+  "comandoPreparacion": null,
+  "comandoTests": "npm test",
+  "maxIteracionesPorDefecto": 2
+}
+```
 
-## El packet
+Only use `npm test` if the project actually has that command and you trust what it executes. Configure preparation explicitly when required. To avoid configured preparation and test execution in investigation mode, set both commands to `null` and inspect the agent configuration and environment separately. This does not sandbox the agent.
 
-Cabecera:
+Configuration lookup: explicit `--config`, otherwise the project-root file, otherwise the file next to the script. If none exists, the built-in defaults apply. See the [example configuration](orquestador.config.json).
 
-| Clave | Valores | Notas |
-|---|---|---|
-| `id` | texto | Rama `handoff/<id>` y carpeta de resultados. No se reutiliza. |
-| `modo` | implementar · revisar · investigar | |
-| `baseline` | SHA completo | Obligatorio en ejecución real. `main`/`HEAD` solo en `--dry-run`. |
-| `candidato` | SHA completo | Solo en modo revisar. |
-| `implementador` / `revisor` / `investigador` | claude · codex | Cruzarlos da la revisión más independiente. |
-| `max_iteraciones` | número | Ciclos antes de FAIL. |
-| `commit_policy` | none · orchestrator | `none` (por defecto): el candidato queda sin commit y lo creas tú. `orchestrator`: un commit por iteración en la rama del handoff. |
-| `verdict_map` | `ETIQUETA=acción, ...` | Acciones: pass, retry, stop. Vacío = `PASS=pass, FAIL_RETRYABLE=retry, FAIL_STOP=stop, INCONCLUSIVE=stop`. Para usar tu propio vocabulario: por ejemplo `SATISFIED=pass, NOT_SATISFIED=retry, AUTHORITY_GAP=stop, INCONCLUSIVE=stop`. |
+### 3. Define a small task
 
-Cuerpo: secciones `PROJECT`, `AUTHORITY`, `OBJECTIVE`, `SCOPE`, `OUT_OF_SCOPE`, `PROHIBITED`, `INPUTS`, `SUCCESS_CRITERIA`, `STOP_CONDITIONS` y `OUTPUT_REQUIRED`. Son obligatorias `OBJECTIVE`, `SCOPE`, `SUCCESS_CRITERIA` y `STOP_CONDITIONS` (en modo investigar, solo `OBJECTIVE` y `STOP_CONDITIONS`).
-
-### Reglas fijas
-
-- Tests fallidos → vuelve al implementador (sin pasar por el revisor) si quedan iteraciones; si no, FAIL.
-- Veredicto con acción `retry` → vuelve al implementador si quedan iteraciones; si no, FAIL.
-- Veredicto con acción `stop`, etiqueta desconocida, `STOP:` del implementador, timeout, commit hecho por el agente o ausencia de cambios → STOP (decide el humano).
-- Veredicto con acción `pass` → PASS. PASS significa "candidato aprobado según el packet", no "autorizado para integrar".
-
-## Dónde queda cada cosa
-
-Nada se escribe en el repositorio principal:
-
-- Worktree: `..\<repo>-worktrees\<id>\`
-- Resultados: `..\<repo>-orquestador-runs\<id>\`
-  - `packet.md` (copia exacta del usado), `log.md`, `resultado.md`
-  - `iterN-*.prompt.md` (lo enviado a cada agente), `iterN-implementador.md`, `iterN-revisor.md`
-  - `iterN-diff.patch`, `iterN-tests.txt` (evidencia generada por el orquestador, no por el agente)
-  - `worktree-estado-final.txt` (cómo quedó la copia de trabajo)
-  - `manifiesto.sha256` (hash de todos los archivos, incluido `resultado.md`)
-
-`resultado.md` incluye PACKET_SHA256, BASELINE_SHA, el candidato (commit o árbol git), los hashes del diff, los tests y la revisión, y si el repositorio principal quedó intacto. Para verificar un hash en PowerShell:
+Create a unique packet from [plantilla-packet.md](plantilla-packet.md). From the root of your project:
 
 ```powershell
-Get-FileHash .\resultado.md -Algorithm SHA256   # comparar con su línea de manifiesto.sha256
+New-Item -ItemType Directory -Path .\handoffs\001
+Copy-Item (Join-Path $Tools 'plantilla-packet.md') .\handoffs\001\packet.md
+git rev-parse HEAD
 ```
 
-El script se niega a arrancar si la carpeta de worktrees o la de resultados está dentro del repositorio.
+Use the returned full 40-character commit SHA as `baseline`. Edit the packet's ID, roles, objective, allowed changes, success criteria and stop conditions for the actual project. Keep the task narrow. Use a fresh ID rather than overwriting a previous run.
 
-## Cómo se aplica la autoridad
+A typical header (replace the placeholder with your actual SHA):
 
-- **Implementador Claude:** `--permission-mode dontAsk` y lista blanca: Read, `Edit(/**)` y los comandos que pongas en la configuración. `Edit(/**)` está anclado al worktree y rige también a Write, así que las ediciones fuera del worktree se deniegan. Commit, add, stash, push, reset, checkout, merge y web, denegados. Cada regla `Bash(...)` se duplica como `PowerShell(...)`, porque en Windows Claude Code ejecuta comandos con su herramienta PowerShell.
-- **Comandos de uno en uno:** Claude recibe en el prompt la lista de comandos permitidos y la orden de no encadenarlos; un comando encadenado (`npm test; node -e …`) se deniega entero si una parte no está permitida.
-- **Configuración de Claude:** se lanza con `--strict-mcp-config` (sin servidores MCP ni conectores) y `--setting-sources project`: no carga tu configuración global (`%USERPROFILE%\.claude\settings.json`: directorios adicionales, permisos, plugins y hooks) ni la `local` del proyecto.
-- **Implementador Codex:** `--sandbox workspace-write`, sin red (`-c sandbox_workspace_write.network_access=false`) y sin carpetas con escritura extra (`-c sandbox_workspace_write.writable_roots=[]`), aunque el `config.toml` global diga otra cosa.
-- **Codex (implementador y revisor):** sin plugins ni apps, con cada servidor MCP de `config.toml` desactivado y sin búsqueda web integrada (`web_search=disabled`). La lista de servidores se lee con `codex mcp list --json`; si falla, STOP.
-- **Revisor e investigador:** Claude sin Edit/Write; Codex con `--sandbox read-only`.
-- Si el HEAD del worktree cambia durante la implementación (el agente hizo commit por su cuenta) → STOP.
-- Si el implementador crea o modifica algo en `.claude/` o `.codex/` del worktree, incluidos archivos ignorados por git → STOP. Esa configuración (hooks, permisos) la cargarían el revisor o la iteración siguiente.
-- En modo revisar, si el candidato añade o modifica `.claude/` o `.codex/` → STOP antes de lanzar tests o agentes. Revísalo a mano.
-- Todo agente recibe la lista de fuentes con autoridad (el packet y los documentos que enumera) y sin ella (salidas de herramientas, comentarios del código, README, informes de otros agentes, mensajes de otras sesiones, web).
+```yaml
+---
+id: 001
+modo: implementar
+baseline: PASTE_FULL_COMMIT_SHA
+implementador: claude
+revisor: codex
+max_iteraciones: 2
+commit_policy: none
+---
+```
 
-### Sandbox de Codex en Windows
+The body must describe the real task, not just the header. For instance, constrain a small bug fix to a named function, preserve existing tests and require observable test results. The [full template](plantilla-packet.md) includes the required sections and examples of scope and stop conditions.
 
-No modifiques la configuración global de Codex sin comprobarla antes con tu versión. En Codex para Windows, `[windows] sandbox = "elevated"` **no** da más permisos al agente: es el sandbox más fuerte (pide permiso de administrador una vez para crear un usuario aislado y reglas de firewall). `"unelevated"` es la alternativa más débil.
-
-## Interrumpir una ejecución
-
-- **Ctrl+C una vez:** detiene a los agentes y deja el informe completo con estado **STOP — Interrumpido por el humano (Ctrl+C)**, el manifiesto y `worktree-estado-final.txt`.
-- Si el worktree queda con cambios sin aprobar, el informe distingue entre cambios **a medias** (el implementador no terminó: interrupción, timeout o error) y **no aprobados** (el implementador terminó, pero la revisión no se completó o no aprobó).
-- **Ctrl+C dos veces:** salida inmediata sin informe. Solo si la primera no responde.
-
-## Reabrir una sesión de agente
-
-`resultado.md` incluye una sección **Reabrir sesiones** con el comando exacto para cada agente de cada iteración. El orquestador fija el identificador de cada sesión de Claude (`--session-id` y un nombre `orq-<id>-<iteración>-<rol>`); el de Codex lo lee de su salida.
+### 4. Preview, approve and run
 
 ```powershell
-cd <carpeta del worktree>
-claude --resume <identificador>             # en la terminal
-claude --desktop --resume <identificador>   # en la app de escritorio de Claude (Claude Code 2.1.285 o posterior)
-codex resume <identificador>                # sesión de Codex
+node $O .\handoffs\001\packet.md --config .\orquestador.config.json --dry-run
+Get-FileHash .\handoffs\001\packet.md -Algorithm SHA256
+Get-FileHash .\orquestador.config.json -Algorithm SHA256
 ```
 
-Ni el historial de la extensión de VS Code ni el selector de `claude --resume` sin identificador muestran estas sesiones, porque son automáticas; por eso el informe trae el identificador.
+The dry run checks inputs, commit references, destinations and CLI availability (including version queries) without creating the run worktree or starting implementation/review/investigation tasks. It is not a security audit. It does not prove that the configured commands or agent setup are safe.
 
-La sesión reabierta usa **tus** permisos normales, no los restringidos del orquestador. Antes de escribir, pulsa **Shift+Tab** hasta ver **plan mode**. Hazlo antes de borrar el worktree.
+Review the packet, configuration, selected commits, commands, agent permissions and environment. Record your approval before execution (packet ID and at least the first eight characters of its SHA-256; keep the full hashes of the packet and configuration). This is a human procedure, not a technical authorization gate. The script does **not** wait for or authenticate human approval, nor enforce the recorded hashes of the approved inputs.
 
-## Códigos de salida
+Only after those checks, run the real task:
 
-`0` PASS o investigación terminada · `1` FAIL · `2` STOP · `3` error interno o de uso.
+```powershell
+node $O .\handoffs\001\packet.md --config .\orquestador.config.json
+```
 
-## Limitaciones conocidas
+### 5. Inspect the result
 
-- Cada llamada arranca en frío: pon el contexto permanente del proyecto en el `CLAUDE.md` / `AGENTS.md` del repositorio.
-- Cada iteración consume una ejecución completa de cada agente, con cargo a tu plan de Claude o de Codex.
-- Los diffs de más de 120 000 caracteres no se incrustan en el prompt; el revisor los lee con `git diff`.
-- La clasificación entre reintentar y parar la hace el revisor; el script solo aplica la tabla. Si dudas de un revisor, usa `max_iteraciones: 1`.
-- Claude Code y Codex CLI cambian a menudo. El informe registra las versiones usadas en cada ejecución.
-- **El código del candidato se ejecuta en tu máquina sin sandbox.** El orquestador lanza `comandoPreparacion` y `comandoTests` (por ejemplo `npm ci`, `npm test`) directamente, con tus permisos. Los permisos de los agentes no cubren eso: un test o un script de instalación puede leer o escribir en cualquier parte. No lo uses con código en el que no confíes sin revisarlo antes.
-- **En modo revisar, la preparación se ejecuta sobre el candidato** antes de cualquier comprobación. Para PRs ajenas, usa una configuración sin `comandoPreparacion` o con `npm ci --ignore-scripts`.
-- **En Windows, el implementador Claude no tiene aislamiento del sistema operativo**, solo reglas de permisos: limitan sus herramientas, no los procesos que lanza con los comandos permitidos. Codex sí tiene sandbox.
-- Codex conserva la escritura en `/tmp` y `$TMPDIR` dentro de su sandbox.
-- El implementador puede editar `CLAUDE.md` o `AGENTS.md` del worktree, que el revisor carga como contexto. A veces es un cambio legítimo (si está en el SCOPE), así que no se bloquea: revisa esos archivos en el diff.
-- El implementador puede modificar tests salvo que el packet lo prohíba y el revisor lo detecte.
-- El `model` de tu configuración global de Claude ya no se aplica (`--setting-sources project`): usa `claude.modelo` en `orquestador.config.json`.
-- Los agentes pueden leer cualquier archivo de tu usuario: Read no está limitado a una ruta en Claude, y el sandbox read-only de Codex permite leer todo el disco. No tienen red, pero el código del candidato sí la tiene cuando se ejecuta (ver arriba). Limitar Read al worktree queda para una versión posterior.
+Open `resultado.md` in the run directory printed by the orchestrator. Read the actual diff, test output and review; inspect the candidate and the original checkout before integrating anything. `PASS` is not authorization to merge.
 
-## Controles: por qué existe cada uno y cuándo podría quitarse
+For a guided disposable-repository check with real agent CLIs, read [pruebas/PRUEBA-WINDOWS.md](pruebas/PRUEBA-WINDOWS.md) (Spanish; review the setup commands before running). It consumes agent usage and is not the same as a credential-free synthetic demo.
 
-Tipo: **E** = estructural (no depende del modelo) · **P** = parche de versión · **G** = guía en el prompt (no es una garantía).
+## Execution packet reference
 
-| Control | Tipo | Existe porque | Se puede quitar cuando |
-|---|---|---|---|
-| Aprobación del packet con id + hash | E | Un agente no debe autorizarse a sí mismo | Nunca |
-| Worktree aislado y comprobación de que el repositorio principal quedó intacto | E | El agente no debe tocar la copia de trabajo del usuario | Nunca |
-| `dontAsk` + lista blanca del implementador Claude | E | Mínimo privilegio sin preguntas | Nunca |
-| `Edit(/**)` en lugar de `Edit`/`Write` sin ruta (2.2.1) | E | Sin ruta, el implementador podía escribir en cualquier parte del disco (prueba 13) | Nunca |
-| `--setting-sources project` (2.2.1) | E | La configuración global y la local ampliaban permisos y cargaban hooks | Nunca |
-| STOP si el implementador toca `.claude/` o `.codex/` (2.2.1) | E | Esa configuración la cargarían las sesiones siguientes | Nunca |
-| STOP en modo revisar si el candidato trae `.claude/` o `.codex/` (2.2.1) | E | El revisor cargaría los hooks del candidato | Nunca |
-| Commit, push, reset… denegados; HEAD cambiado → STOP | E | La integración es humana | Nunca |
-| Revisor de solo lectura y aislado (packet + diff + tests, sin el razonamiento del implementador) | E | El juicio debe ser independiente | Nunca |
-| Revisión cruzada Claude ↔ Codex | E | Un modelo comparte puntos ciegos consigo mismo | Si en uso real no aporta hallazgos distintos (medirlo) |
-| Tests ejecutados por el orquestador | E | El informe del agente no es evidencia | Nunca |
-| Tabla veredicto → acción; ante la duda, parar | E | Decidir no se delega en una IA | Nunca |
-| `max_iteraciones` bajo (2) | E | Los bucles revisor → implementador cuestan y pueden derivar | Revisar con datos de uso real |
-| SHA completo, hashes y manifiesto | E | Poder demostrar qué se pidió y qué se hizo | Nunca |
-| Timeout que mata el árbol de procesos | E | Agentes colgados | Nunca |
-| Codex sin red y `--strict-mcp-config` en Claude | E | Mínimo privilegio aunque la configuración global diga otra cosa | Nunca |
-| Codex con `writable_roots=[]` (2.2.1) | E | El `config.toml` global daba escritura en otras carpetas | Nunca |
-| Codex sin MCP, plugins, apps ni búsqueda web (2.2.1) | E | Codex no tiene `--strict-mcp-config`; el `config.toml` global cargaba servidores MCP (incluido uno que controla el navegador) y la búsqueda web | Nunca |
-| Duplicar `Bash(...)` → `PowerShell(...)` (2.0.2) | P | Claude Code en Windows usa PowerShell con reglas propias | Cuando Claude Code aplique un solo juego de reglas (comprobar con la prueba 01 sin duplicado) |
-| «Comandos de uno en uno» en el prompt (2.0.3) | P/G | Claude encadenaba comandos y se denegaba el comando entero | Cuando Claude Code evalúe cada parte por separado o el modelo deje de encadenar (prueba 01 sin la orden, leyendo los `.jsonl`) |
-| Entrecomillar `=` y `;` en Windows (2.0.1) | P | Fallo de la línea de comandos | Nunca: no cuesta nada |
-| Lista de fuentes con y sin autoridad | G | Instrucciones inyectadas en el código | Nunca, pero no es una garantía: la garantía son los permisos |
+<details>
+<summary>Packet keys, verdict map and exit codes</summary>
 
-## Licencia
+Use the literal packet keys shown below, the Spanish mode names and the `VEREDICTO:` review marker. The body may contain task instructions in the language appropriate for your project.
+
+| Key | Meaning |
+| --- | --- |
+| `id` | Unique run identifier; also names `handoff/<id>` in implementation mode. |
+| `modo` | `implementar`, `revisar`, `investigar`. |
+| `baseline` | Full commit SHA for a real run. Mutable refs such as `HEAD` or `main` are accepted only in dry runs. |
+| `candidato` | Full candidate commit SHA in review mode. |
+| `implementador`, `revisor`, `investigador` | `claude` or `codex`, according to the mode. Different engines are a human choice; the same engine produces a console warning in implementation mode. |
+| `max_iteraciones` | Maximum implementation iterations (default 2 with the shipped configuration). |
+| `commit_policy` | `none`: stage the candidate without a commit. `orchestrator`: the script creates commits in the handoff branch when changes are registered. Neither merges or pushes automatically. |
+| `verdict_map` | Optional comma-separated `LABEL=pass`, `LABEL=retry`, `LABEL=stop` entries. A custom map must include at least one `pass` and one `stop` action. |
+
+The usual body sections are `PROJECT`, `AUTHORITY`, `OBJECTIVE`, `SCOPE`, `OUT_OF_SCOPE`, `PROHIBITED`, `INPUTS`, `SUCCESS_CRITERIA`, `STOP_CONDITIONS` and `OUTPUT_REQUIRED`. Implementation and review require `OBJECTIVE`, `SCOPE`, `SUCCESS_CRITERIA` and `STOP_CONDITIONS`; investigation requires `OBJECTIVE` and `STOP_CONDITIONS`. Presence of a heading does not establish that its contents are correct or obeyed.
+
+Default review map:
+
+| Label | Action |
+| --- | --- |
+| `PASS` | `pass` |
+| `FAIL_RETRYABLE` | `retry` |
+| `FAIL_STOP` | `stop` |
+| `INCONCLUSIVE` | `stop` |
+
+The review prompt requests a first-line declaration such as `VEREDICTO: PASS`. Inspect the actual response; the reviewer judges the criteria and the script applies its transition map. A retry in review-only mode produces `FAIL`, not another implementation round. Unknown or missing recognized labels stop the flow. In implementation mode, failed configured tests return feedback to the implementer without review in that iteration; exhausting the iteration limit produces `FAIL`. A review-mode approval cannot override a failing configured test result.
+
+| Exit code | Outcome |
+| --- | --- |
+| `0` | `PASS` or completed investigation (`TERMINADA`) |
+| `1` | `FAIL` |
+| `2` | `STOP` |
+| `3` | Internal or usage error |
+
+</details>
+
+## Evidence and human integration
+
+By default, the script places the working copy and run artifacts alongside the project, in `<repo>-worktrees/<id>/` and `<repo>-orquestador-runs/<id>/`. The configured directories must be outside the main working directory. Worktree creation and candidate registration still change shared Git metadata.
+
+<details>
+<summary>Example evidence directory</summary>
+
+Typical implementation artifacts (depending on mode and progress):
+
+```text
+packet.md                     # the input bytes used
+log.md
+resultado.md                  # outcome, reasons, identities, next steps
+iter1-implementador.prompt.md # prompt sent to implementer
+iter1-implementador.md        # implementer response
+iter1-diff.patch
+iter1-tests.txt               # if tests ran
+iter1-revisor.prompt.md       # if review ran
+iter1-revisor.md
+worktree-estado-final.txt
+manifiesto.sha256
+```
+
+Additional preparation, stderr, investigation and review-mode files may be present. Large diffs are saved but not inserted in full into the reviewer prompt above the configured limit (120,000 characters by default).
+
+</details>
+
+Compare the hash of a result file with its entry in the manifest:
+
+```powershell
+Get-FileHash .\resultado.md -Algorithm SHA256
+```
+
+Hashes identify stored bytes and support an integrity check against a trusted reference. They do not authenticate the approver, prove a review correct, bind approval to the effective configuration, or establish that the environment was hermetic. The original packet hash does not cover the configuration file. The manifest is not signed. Compare the startup `PACKET_SHA256` with the approved value; if it differs, request interruption with Ctrl+C once and do not continue. This detects a discrepancy after startup; it does not prevent it. Preparation may already have started.
+
+The report provides suggested integration commands for an accepted implementation. Review them yourself. `commit_policy: none` still stages changes; `orchestrator` can create commits on the handoff branch. Only a human decides whether and how to integrate them. Preserve evidence before discarding a failed attempt.
+
+## Security and known limits
+
+**This is a workflow coordinator, not a sandbox or security boundary.** Use it only with trusted repositories, commands and an environment appropriate for the data exposed to agents and subprocesses.
+
+- Preparation and configured tests execute locally with the launching user's permissions. The agent subprocesses, preparation and tests inherit the process environment, which may contain credentials. Preparation and tests may read/write beyond the worktree or use the network. Agent-tool restrictions do not constrain these commands.
+- In 2.2.1, preparation can also run in review and investigation modes. Do not rely on read-only agent roles to make project setup read-only. Inspect preparation and test commands before authorizing any execution.
+- The script requests role-specific permissions from the CLIs, restricts agent integrations and checks certain Git/configuration conditions. Their actual enforcement depends on the CLI, configuration and platform. Claude's Windows tool rules are not an OS sandbox. Agent reads can extend beyond the worktree; Codex can retain access to temporary directories. Do not assume filesystem, network or credential isolation.
+- Instructions about scope, prohibited changes, test preservation and stop conditions require agent compliance and human scrutiny. The script does not mechanically enforce every instruction. Review changes to tests, `CLAUDE.md` and `AGENTS.md` yourself.
+- The main checkout is checked at the end and discrepancies are reported; this is not prevention. The original packet changing during a run is reported in `resultado.md`; the script uses the bytes read at startup. Using the same engine generates a console warning only, not an entry in `resultado.md`. None of these warnings automatically triggers STOP.
+- A successful verdict is not a security audit, proof of complete candidate integrity or guarantee that the model's judgment is correct. Always inspect the exact candidate and supporting evidence.
+- Every working agent call starts a new session. Iterations consume provider usage. Timeouts and interruption handling attempt to stop active processes; do not assume all possible descendants are terminated or a report is always produced after an abrupt exit.
+
+<details>
+<summary>Technical controls and configuration notes (2.2.1)</summary>
+
+| Type | Interpretation |
+| --- | --- |
+| E — Structural | Script or CLI permission mechanisms, within their actual scope. |
+| E (reports) — Informational | Detection/reporting, not prevention. |
+| M — Model-dependent | Prompt instructions or reviewer judgment. |
+| H — Human procedure | The operator performs and verifies the step. |
+| P — Version workaround | A compatibility-specific measure. |
+
+- **Claude:** `dontAsk` with an explicit allowlist; `Edit(/**)` for the implementer, extra implementer commands from configuration, no Edit/Write for review and investigation. Bash tool rules are mirrored to PowerShell. The script requests `--strict-mcp-config` and `--setting-sources project`, excluding user/local settings sources from these calls. Project configuration is still relevant. The model is selected via `claude.modelo` if specified.
+- **Codex:** `workspace-write` for implementation with network access disabled and no extra writable roots requested; `read-only` for review/investigation. Plugin/app features and web search are disabled by arguments. The script queries `codex mcp list --json` and requests disabling enabled MCP servers; inability to obtain the list stops the call. Configure `codex.modelo` if necessary.
+- **Git/config checks:** complete commit SHAs, unique run/branch destinations and checks for HEAD changes during implementation and modifications to agent configuration (`.claude/`, `.codex/`). Review mode checks candidate changes to these directories before its review/tests flow, but this is not a general pre-preparation barrier or complete isolation check.
+- **Evidence and decisions:** configured tests run through the script; the recorded output is evidence of that command, not proof of a trustworthy test suite. Iteration limits, timeouts and transition rules are structural; classification of findings and compliance with scope remain model-dependent. Worktree separation is structural, while the final main-checkout check is informational. Approval and choosing independent engines are human procedures.
+- **Windows:** do not change global Claude/Codex settings, permission rules, execution policy or sandbox mode merely to make a run pass. Consult the documentation for your exact installed CLI version. Respect the platform's approval prompts. Keep the allowed commands narrow and execute them separately.
+
+
+**Control register (rationale and maintenance policy)**
+
+| Control | Type | Rationale | Maintenance |
+| --- | --- | --- | --- |
+| Packet approval with ID and hash | H | Know the authorized inputs; the script does not check approval. | Keep as a practice. |
+| Separate worktree | E | Separate working copies and branches, not a security boundary. | Keep. |
+| Final main-checkout check | E (reports) | Report discrepancies, not prevent them. | Keep. |
+| Claude role tool permissions and `Edit(/**)` | E | Limit permitted tool actions; a broader edit rule was rejected in historical checks. | Keep. |
+| Agent configuration restrictions | E | Limit inherited settings and detect specified configuration changes at the implemented phases. | Keep. |
+| HEAD-change check and Git operation restrictions | E | Keep candidate registration and integration under the intended workflow. | Keep. |
+| Separate read-only review role | E | Review the packet, diff and tests with role-specific restrictions. | Keep. |
+| Claude ↔ Codex cross-review | H | Choosing different engines can reduce shared blind spots. | Retain; evaluate incremental value with real usage. |
+| Configured tests run by script | E | Record command output independently of the implementer's account. | Keep. |
+| Verdict-to-action table and iteration bound | E | Apply explicit transitions and bound loops. | Keep; tune the bound with usage data. |
+| Review verdict content | M | The model assesses success criteria; the script maps the extracted label to an action. | Keep. |
+| Scope, prohibitions, stop conditions and authority instructions | M | Prompts and reviewer judgment do not enforce every restriction. | Keep; structural enforcement is separate work. |
+| Full commit SHAs, hashes and manifest | E | Identify inputs and check stored evidence integrity; not authenticity. | Keep. |
+| Timeout and interruption handling | E | Attempt to stop hung processes. | Keep. |
+| Codex workspace/network and integration flags; Claude MCP and settings flags | E | Limit role permissions and unnecessary integrations; effective scope depends on CLI. | Keep. |
+| Bash → PowerShell tool-rule mirroring | P | Windows uses PowerShell tool rules. | Only after a relevant CLI change and focused check. |
+| One command at a time | P/M | Avoid historically denied chained commands. | Only after checking CLI rule behavior. |
+| Windows quoting for `=` and `;` | P | Historical command-line compatibility. | Keep. |
+
+</details>
+
+## Interrupt and inspect sessions
+
+Press Ctrl+C once to request an orderly interruption. Inspect the terminal, surviving processes and available evidence before continuing. A second Ctrl+C requests an immediate exit; an incomplete report is possible.
+
+`resultado.md` records reopening commands when session identifiers are available, for example:
+
+```text
+claude --resume <id>
+claude --desktop --resume <id>
+codex resume <id>
+```
+
+Run the relevant command from the recorded worktree, using a compatible installed CLI. Desktop resume is version-dependent (historically documented for Claude Code 2.1.285 or later). A reopened session has your normal permissions, not necessarily the restrictions of the orchestrated call. Enter an appropriate read-only/planning mode before interacting if you intend only to inspect it.
+
+## Project status and contributing
+
+- [Spanish guide](docs/GUIA.md) — detailed concepts and examples. Read it alongside the security and known limits above.
+- [Windows real-CLI checks](pruebas/PRUEBA-WINDOWS.md) — manual checks, not continuous integration.
+- [Changelog](CHANGELOG.md) — code history; consult the scope of the recorded validations.
+- [Security and reliability roadmap](https://github.com/ArlanzaCapital/handoff-circuit/issues/2).
+- [Open-source launch roadmap](https://github.com/ArlanzaCapital/handoff-circuit/issues/4) — reproducible synthetic demo, easier installation, CI and contribution materials are planned, not advertised as available today.
+
+Feedback and contributions are welcome. For ordinary bugs, include the orchestrator revision, OS, Node/Git and agent CLI versions, expected vs. actual behavior and a minimal sanitized reproduction. Never attach credentials, private packets, prompts, diffs or raw execution folders. Do not post sensitive vulnerability details in a public issue; use an appropriate private disclosure channel.
+
+If this approach helps you, consider starring the repository so you can find it again.
+
+## License
 
 [MIT](LICENSE).

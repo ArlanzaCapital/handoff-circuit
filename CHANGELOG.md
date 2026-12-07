@@ -1,6 +1,6 @@
 # Historial de cambios
 
-Todas las versiones se validaron con agentes simulados; desde la 2.0.1, además, en Windows con Claude Code y Codex CLI reales.
+Las validaciones históricas con agentes simulados fueron comunicadas durante el desarrollo de versiones anteriores. A 7 de diciembre de 2026 no se ha localizado el instrumental ni un expediente reproducible de esas pruebas. Desde la versión 2.0.1 también se realizaron comprobaciones en Windows con Claude Code y Codex CLI reales, con los alcances documentados para cada versión.
 
 ## 2.2.1
 

@@ -1,14 +1,14 @@
-# Guía del orquestador de handoffs
+# Guía de HandoffCircuit
 
-Versión del orquestador: **2.2.1** (27-10-2026) · Repositorio: [ArlanzaCapital/orquestador-handoffs](https://github.com/ArlanzaCapital/orquestador-handoffs)
+Versión del orquestador: **2.2.1** (27-10-2026) · Repositorio: [ArlanzaCapital/handoff-circuit](https://github.com/ArlanzaCapital/handoff-circuit)
 
-Esta guía explica, en lenguaje sencillo, qué es el orquestador, cómo trabaja por dentro y cómo sacarle el máximo partido. Si algo de aquí no coincide con el [`README.md`](../README.md) del repositorio o con el propio `orquestar.mjs`, mandan ellos.
+Esta guía explica, en lenguaje sencillo, qué es el orquestador, cómo trabaja por dentro y cómo sacarle el máximo partido. Consulta también el [`README.es.md`](../README.es.md) ([English](../README.md)); el comportamiento efectivo lo determina `orquestar.mjs` y la configuración utilizada.
 
 ---
 
 ## 1. Qué es, en una frase
 
-Un script (`orquestar.mjs`) que **pone a una IA a hacer un trabajo y a otra IA distinta a revisarlo**, siguiendo reglas fijas, guardando pruebas de todo y **sin que ninguna de las dos pueda integrar nada por su cuenta**. La última palabra siempre la tienes tú.
+Un script (`orquestar.mjs`) que **pone a un agente a hacer un trabajo y a otro rol de revisión a examinarlo**, siguiendo reglas fijas, guardando pruebas de todo y **sin que ninguna de las dos pueda integrar nada por su cuenta**. La última palabra siempre la tienes tú.
 
 ## 2. Qué problema resuelve
 
@@ -19,21 +19,21 @@ Sin el orquestador, trabajar con dos IAs suele ser así:
 3. Copias la revisión y se la devuelves a Claude para que corrija.
 4. Repites… y al final no sabes bien qué se pidió, qué se cambió ni quién aprobó qué.
 
-Haces de **mensajero**. Además, cada IA ve lo que ha dicho la otra, así que la revisión deja de ser independiente.
+Haces de **mensajero**. Compartir el razonamiento del implementador puede condicionar la revisión.
 
 El orquestador hace ese ir y venir por ti, con tres ventajas:
 
-- **No pierdes el control.** Nada se ejecuta sin tu aprobación, y nada se integra sin que lo hagas tú.
-- **La revisión es independiente de verdad.** El revisor no ve el razonamiento del que programó: solo la orden, los cambios y los tests.
+- **No pierdes el control.** La aprobación es un paso tuyo, previo a cada ejecución (el script no la pide), y nada se integra sin que lo hagas tú.
+- **La revisión es separada.** El prompt de revisión aporta la orden, los cambios y los tests, no el razonamiento del implementador. Elegir motores distintos es decisión humana y no garantiza un juicio correcto.
 - **Queda todo registrado.** Qué se pidió, qué se hizo, qué dijeron los tests y qué opinó el revisor, con una "huella digital" (hash SHA-256) de cada pieza.
 
 ## 3. Las cinco ideas que lo guían
 
 1. **Una IA no coordina a otras IAs.** Enviar, esperar, reenviar y decidir si se sigue son tareas mecánicas. Las hace un script con una tabla fija, no otra IA que pueda equivocarse o dejarse convencer.
-2. **La autoridad la ponen los permisos, no las palabras.** Pedirle a una IA "no toques esto" no basta. El orquestador le **quita la herramienta**: el revisor no puede escribir; el que programa no puede hacer commit ni escribir fuera de su copia.
-3. **Ante la duda, parar.** Si algo no está claro, el resultado es STOP y decides tú. Es preferible parar de más que aprobar de más.
-4. **Evidencia, no promesas.** Los tests los ejecuta el orquestador, no la IA. Lo que la IA *dice* que ha hecho no cuenta como prueba.
-5. **PASS no significa "intégralo".** Significa "el candidato cumple lo que pedía la orden". Mirarlo e integrarlo sigue siendo trabajo tuyo.
+2. **Los permisos y las instrucciones cumplen funciones distintas.** El orquestador solicita permisos por rol y comprueba algunas condiciones estructurales. Las reglas del packet y el juicio del revisor dependen de los modelos; los comandos y subprocesos pueden tener un alcance mayor (sección 8).
+3. **Ante la duda, parar.** Los controles estructurales y las etiquetas de parada producen STOP; los agentes reciben la instrucción de parar ante incertidumbre. No todas las dudas se detectan automáticamente.
+4. **Evidencia, no promesas.** El orquestador ejecuta los tests configurados y registra su salida. Eso no garantiza que la batería sea suficiente ni de confianza.
+5. **PASS no significa "intégralo".** Significa que el flujo terminó con aprobación según sus reglas y el juicio del revisor. Mirarlo e integrarlo sigue siendo trabajo tuyo.
 
 ## 4. Las piezas
 
@@ -41,10 +41,10 @@ El orquestador hace ese ir y venir por ti, con tres ventajas:
 |---|---|---|
 | **Packet** | La orden de trabajo escrita: qué hay que hacer, qué se puede tocar, qué está prohibido, cómo se sabe que está bien y cuándo parar. | `handoffs\<id>\packet.md`, dentro de tu proyecto |
 | **Configuración** | Cómo se prepara y se prueba tu proyecto (`npm ci`, `npm test`…), tiempos máximos y modelo. | `orquestador.config.json` (o la que pases con `--config`) |
-| **Worktree** | Una copia aislada de tu repositorio, en una carpeta aparte, donde trabajan las IAs. Tu copia principal no se toca. | `..\<repo>-worktrees\<id>\` |
-| **Implementador** | La IA que hace el trabajo (Claude o Codex), con permiso para editar solo dentro del worktree. | — |
-| **Revisor** | La otra IA, en **solo lectura**, que decide si el trabajo cumple el packet. | — |
-| **Investigador** | Una IA en solo lectura que responde a una pregunta sobre el código. | — |
+| **Worktree** | Una copia de trabajo separada, no una frontera de seguridad. Comparte metadatos Git con el repositorio principal. | `..\<repo>-worktrees\<id>\` |
+| **Implementador** | La IA que hace el trabajo (Claude o Codex), con permisos de edición solicitados para el worktree, sujetos a las limitaciones de la sección 8. | — |
+| **Revisor** | El agente con permisos de revisión solicitados en **solo lectura**, que juzga si el trabajo cumple el packet. | — |
+| **Investigador** | Un agente con permisos de solo lectura solicitados que responde a una pregunta sobre el código. | — |
 | **Informe** | `resultado.md`, con el estado final, las huellas y qué hacer después; y `manifiesto.sha256`, con la huella de todos los archivos. | `..\<repo>-orquestador-runs\<id>\` |
 
 Si desarrollas el orquestador, tendrás **dos copias del script**: el clon donde desarrollas y la copia que usas (por ejemplo, `C:\herramientas\orquestador\orquestar.mjs`).
@@ -53,20 +53,20 @@ Si desarrollas el orquestador, tendrás **dos copias del script**: el clon donde
 
 | Modo | Para qué | Quién trabaja | ¿Escribe algo? |
 |---|---|---|---|
-| **implementar** | Hacer un cambio pequeño y bien definido. | Implementador → tests → revisor | Solo en el worktree, en una rama `handoff/<id>` |
-| **revisar** | Opinar sobre un cambio que ya existe (por ejemplo, una PR). | Solo el revisor | No |
-| **investigar** | Responder una pregunta sobre el código ("¿qué cubren estos tests?"). | Solo el investigador | No |
+| **implementar** | Hacer un cambio pequeño y bien definido. | Implementador → tests configurados → revisor | Cambios previstos en el worktree y registro en rama `handoff/<id>`; ver límites. |
+| **revisar** | Opinar sobre un cambio que ya existe (por ejemplo, una PR). | Revisor; preparación y tests si se configuran | Rol de revisión de solo lectura; pueden ejecutarse comandos locales. |
+| **investigar** | Responder una pregunta sobre el código ("¿qué cubren estos tests?"). | Investigador; preparación si se configura | Rol de investigación de solo lectura; puede ejecutarse preparación local. |
 
 ## 6. Cómo trabaja, paso a paso (modo implementar)
 
 ```
-packet aprobado
+packet y configuración aprobados por la persona (procedimiento previo)
    │
    ▼
 1. Comprobaciones previas ── algo mal ──► STOP (no se crea nada)
    │
    ▼
-2. Crea el worktree aislado (rama handoff/<id>) y prepara el proyecto (npm ci…)
+2. Crea el worktree separado (rama handoff/<id>) y ejecuta la preparación configurada, si existe
    │
    ▼
 3. IMPLEMENTADOR hace el trabajo ─────────────────────────┐
@@ -79,7 +79,7 @@ packet aprobado
    - ¿no cambió nada?                 → STOP               │
    │                                                       │
    ▼                                                       │
-5. El orquestador ejecuta los TESTS                        │
+5. El orquestador ejecuta los TESTS configurados, si existen                        │
    - fallan y quedan intentos ──► vuelve al paso 3 ────────┤
    - fallan y no quedan ────────► FAIL                     │
    │                                                       │
@@ -99,16 +99,16 @@ Detalles importantes:
 - **Paso 1:** el baseline debe ser un SHA completo (40 caracteres); el id no puede estar usado; las carpetas de trabajo deben estar fuera del repositorio.
 - **Paso 5:** si los tests fallan, el revisor ni siquiera se llama: no tiene sentido revisar algo que no funciona.
 - **Intentos:** `max_iteraciones` (por defecto, 2) limita cuántas veces vuelve el trabajo al implementador.
-- **Tabla de veredictos:** la decisión la toma esta tabla, no una IA. Puedes usar tu propio vocabulario con `verdict_map` (por ejemplo `SATISFIED=pass, NOT_SATISFIED=retry, AUTHORITY_GAP=stop, INCONCLUSIVE=stop`).
-- **Ctrl+C:** una pulsación detiene a los agentes y deja el informe completo; dos pulsaciones salen sin informe.
+- **Tabla de veredictos:** la tabla fija aplica la acción a la etiqueta emitida por el revisor; el juicio sobre los criterios sigue siendo del modelo. Puedes usar tu propio vocabulario con `verdict_map` (por ejemplo `SATISFIED=pass, NOT_SATISFIED=retry, AUTHORITY_GAP=stop, INCONCLUSIVE=stop`).
+- **Ctrl+C:** una pulsación solicita una interrupción ordenada; comprueba el informe y los procesos restantes. Dos pulsaciones solicitan una salida inmediata y pueden dejar el informe incompleto.
 
-En **modo revisar** el flujo es más corto: comprueba que el candidato no traiga configuración de agentes (`.claude/`, `.codex/`), saca el diff, ejecuta los tests si hay, y el revisor da su veredicto. En **modo investigar**, el investigador responde y el estado es TERMINADA (o STOP si se cumple una condición de parada).
+En **modo revisar**, en 2.2.1 puede ejecutarse la preparación configurada antes de comprobar los cambios de configuración de agentes (`.claude/`, `.codex/`); luego se obtiene el diff, se ejecutan los tests configurados y el revisor emite su veredicto. En **modo investigar** también puede ejecutarse preparación; el investigador responde y el estado puede ser TERMINADA o STOP.
 
 ## 7. Los cuatro resultados posibles
 
 | Estado | Qué significa | Qué haces tú |
 |---|---|---|
-| **PASS** | El revisor independiente aprobó el candidato según el packet. | Revisas el diff y, si te convence, integras tú (el informe trae los comandos). |
+| **PASS** | El flujo terminó con aprobación según el juicio del revisor y las reglas aplicadas. | Revisas el diff y, si te convence, integras tú (el informe trae los comandos). |
 | **FAIL** | Se agotaron los intentos (tests en rojo o defectos sin corregir). | Lees por qué, ajustas el packet o lo haces de otra forma. |
 | **STOP** | Hace falta una decisión humana: algo prohibido, una duda, un control de seguridad, un error… | Lees el motivo y decides. Nunca lo "fuerces". |
 | **TERMINADA** | (Solo investigar.) La investigación está hecha. | Lees `inv-investigador.md`. |
@@ -117,23 +117,29 @@ Código de salida del script: `0` PASS o TERMINADA · `1` FAIL · `2` STOP · `3
 
 ## 8. Qué protege y qué no
 
-**Lo que impone el orquestador (no depende de que la IA obedezca):**
+**Controles estructurales y avisos:**
 
-- Nadie ejecuta un packet sin tu aprobación (id + primeros 8 caracteres de su hash).
-- Las IAs trabajan en un worktree aislado; al final se comprueba que tu repositorio principal quedó intacto.
-- El implementador Claude solo puede editar dentro del worktree (`Edit(/**)`) y tiene prohibidos commit, push, reset, checkout, merge y la web.
-- El revisor y el investigador no pueden escribir.
-- Codex implementa en un sandbox sin red y sin carpetas extra con escritura.
-- No se carga tu configuración personal de Claude ni los servidores MCP, plugins o búsqueda web de Codex.
-- Si una IA deja configuración de agentes (`.claude/`, `.codex/`) para la sesión siguiente, STOP. En modo revisar, si el candidato la trae, STOP antes de lanzar nada.
-- Hay tiempo máximo para cada fase, y al vencer se matan los procesos.
+- Las IAs trabajan en un worktree separado (no es una frontera de seguridad); al final se comprueba si la copia principal quedó intacta y se indica en el informe. Esta comprobación informa, no impide ni detiene la ejecución.
+- Claude recibe reglas de herramientas por rol, incluido `Edit(/**)` para el implementador y restricciones de operaciones Git y herramientas web. Para revisar e investigar se solicitan permisos de solo lectura. Codex recibe `workspace-write` con restricciones de red y raíces adicionales para implementar, o `read-only` para revisar/investigar. Su aplicación efectiva depende de la CLI, la configuración y la plataforma.
+- Se solicitan restricciones de fuentes de configuración e integraciones de agentes. Las comprobaciones de configuración (`.claude/`, `.codex/`) actúan en las fases implementadas; en revisar no constituyen una barrera previa a la preparación del candidato.
+- Hay límites de tiempo y mecanismos de interrupción que intentan detener los procesos activos.
 
-**Lo que NO protege (limitaciones honestas; la lista completa está en [Limitaciones conocidas](../README.md#limitaciones-conocidas)):**
+**Lo que depende de ti (procedimiento humano):**
 
-- **El código del proyecto se ejecuta en tu máquina sin sandbox.** La preparación (`npm ci`) y los tests (`npm test`) los lanza el orquestador con tus permisos. Si el código es malicioso, puede hacer daño. **No lo uses con código en el que no confíes sin mirarlo antes.**
-- **Las IAs pueden leer cualquier archivo de tu usuario.** No tienen red, pero el código del candidato sí la tiene cuando se ejecuta.
+- Aprobar cada packet antes de lanzarlo, con su ID y al menos los ocho primeros caracteres de su hash. El orquestador no lo comprueba.
+- Calcular el hash con `Get-FileHash` **antes** de lanzar. Es una comprobación humana previa, no una barrera técnica. La línea `PACKET_SHA256` al arrancar permite detectar una discrepancia; Ctrl+C puede llegar tarde.
+- Revisar aparte `orquestador.config.json` o el archivo pasado con `--config`, y registrar su huella: el hash del packet no lo cubre.
+- Elegir motores distintos cuando se desea revisión cruzada. El script solo avisa en consola si coinciden.
+- Integrar tú. Un hash identifica bytes, no demuestra quién autorizó la ejecución. El manifiesto no está firmado; verifica su integridad contra una referencia de confianza.
+
+**Lo que depende del criterio de los agentes:** respetar el SCOPE, las prohibiciones y las condiciones de parada, y juzgar correctamente el candidato. El orquestador aplica mecanismos de permisos y reglas de transición, no comprueba mecánicamente todo el alcance ni garantiza el juicio.
+
+**Lo que NO protege (consulta [Seguridad y limitaciones conocidas](../README.es.md#seguridad-y-limitaciones-conocidas)):**
+
+- **El código del proyecto se ejecuta en tu máquina sin sandbox.** La preparación (`npm ci`) y los tests (`npm test`) los lanza el orquestador con tus permisos. Si el código es malicioso, puede hacer daño. **No ejecutes comandos sobre código que no sea de confianza.** Los procesos heredan el entorno completo del lanzador, incluidas posibles variables con credenciales.
+- **Las lecturas de los agentes pueden exceder el worktree.** La preparación y los tests pueden usar red y acceder a otros recursos; no presupongas aislamiento del entorno ni de credenciales.
 - **En Windows, el implementador Claude no tiene aislamiento del sistema operativo**, solo reglas de permisos.
-- El implementador puede tocar tests o `CLAUDE.md`/`AGENTS.md` si el packet no lo prohíbe y el revisor no lo detecta.
+- El implementador puede tocar tests o `CLAUDE.md`/`AGENTS.md`; aunque el packet lo prohíba, su cumplimiento requiere revisión.
 - Una IA puede equivocarse al revisar. Por eso PASS no es "integra".
 
 ## 9. Cómo usarlo bien
@@ -157,16 +163,16 @@ El packet es lo más importante: **la IA solo puede hacerlo tan bien como esté 
 - **OUT_OF_SCOPE / PROHIBITED:** lo que no se toca aunque parezca relacionado (dependencias, migraciones, tests, documentos canónicos…).
 - **SUCCESS_CRITERIA:** criterios **comprobables uno a uno**. "npm test pasa", "1500 minutos devuelve 25:00". Evita "que quede bien".
 - **STOP_CONDITIONS:** cuándo debe parar en vez de improvisar.
-- **Sé honesto con lo que la IA no puede hacer.** No tiene web: no le pidas que compruebe notas de versión; pídele que liste qué debes comprobar tú.
+- **Sé honesto con lo que la IA no puede hacer.** Las herramientas de búsqueda web se restringen en las llamadas orquestadas: no le pidas que compruebe notas de versión; pídele que liste qué debes comprobar tú.
 
 ### 9.3. Buenas costumbres
 
 1. **Tareas pequeñas.** Un packet, un paso. Si el packet crece mucho, divídelo.
 2. **Cruza los motores.** Si Codex implementa, que revise Claude, o al revés. Un modelo comparte puntos ciegos consigo mismo.
 3. **Pocas iteraciones.** Deja `max_iteraciones: 2`. Si a la segunda no está, el packet probablemente está mal planteado.
-4. **Siempre `--dry-run` primero.** Comprueba todo sin crear nada y te dice el SHA si pusiste `main`.
-5. **Aprueba con el hash que calculas tú**, no con el que te dice un agente: `Get-FileHash`.
-6. **Elige bien la configuración.** Para tu propio código, la normal del proyecto. Para código ajeno (PRs de terceros, Dependabot), una sin preparación ni tests o con `npm ci --ignore-scripts`.
+4. **Siempre `--dry-run` primero.** Comprueba entradas, referencias, destinos y versiones de CLI sin crear el worktree de ejecución; no es una auditoría de seguridad. Te dice el SHA si pusiste `main`.
+5. **Aprueba previamente con el hash que calculas tú**, no con el que te dice un agente: `Get-FileHash`. Revisa y registra también la configuración.
+6. **Elige bien la configuración.** Para tu propio código, la normal del proyecto. Para inspeccionar código ajeno, desactiva preparación y tests, revisa previamente configuración de agentes y entorno, y no confundas esa medida con aislamiento. No ejecutes código no confiable.
 7. **Nunca cambies de rama en tu repositorio principal** para preparar un packet. Para obtener SHA: `git fetch` y `git rev-parse`.
 8. **Lee el informe entero**, también con PASS: los hallazgos MENOR suelen traer las comprobaciones pendientes.
 9. **Limpia** el worktree cuando acabes; guarda la carpeta de resultados como registro.
@@ -177,7 +183,7 @@ El packet es lo más importante: **la IA solo puede hacerlo tan bien como esté 
 
 **Situación:** en un proyecto con CI en GitHub, Dependabot propone una PR para actualizar `actions/setup-node` de 6.4.0 a 7.0.0. ¿Es segura?
 
-**Por qué el orquestador:** queremos una revisión independiente y que quede registrada, sin ejecutar código ajeno.
+**Por qué el orquestador:** queremos una revisión registrada sin lanzar los comandos de preparación y tests del candidato. Aun así, hay que comprobar configuración de agentes y entorno; no se acredita un sandbox.
 
 1. Obtener los SHA sin cambiar de rama (`<n>` es el número de la PR):
 
@@ -227,6 +233,8 @@ El packet es lo más importante: **la IA solo puede hacerlo tan bien como esté 
    $C = "C:\herramientas\orquestador\revisar.config.json"
    node $O handoffs\R001\packet.md --config $C --dry-run
    (Get-FileHash handoffs\R001\packet.md -Algorithm SHA256).Hash.Substring(0,8)
+   Get-FileHash $C -Algorithm SHA256
+   # → revisas entradas, configuración y entorno; apruebas antes de lanzar
    # → apruebas en la conversación: "Apruebo R001-revisar-setup-node <8 caracteres del hash>"
    node $O handoffs\R001\packet.md --config $C
    ```
@@ -284,7 +292,7 @@ Hacer que calcularDuracion() lance RangeError cuando la salida es anterior a la 
 - Archivos tocados, comprobaciones hechas, dudas abiertas.
 ```
 
-Se lanza con la configuración normal del proyecto (`orquestador.config.json`, con `npm ci` y los tests). Es tu propio código, así que ejecutarlo es aceptable. Con PASS, el cambio queda sin commit en el worktree; lo revisas y lo integras tú con los comandos de `resultado.md`.
+Se lanza con la configuración normal del proyecto (`orquestador.config.json`, con `npm ci` y los tests). Ejecuta estos comandos solo si has revisado el código, la configuración y el entorno y confías en ellos. Con PASS, el cambio queda sin commit en el worktree; lo revisas y lo integras tú con los comandos de `resultado.md`.
 
 ### Ejemplo 3: investigar antes de decidir
 
@@ -307,13 +315,13 @@ Describir qué casos cubren los tests de src/lib/duracion.test.ts y qué casos r
 - Lista de casos cubiertos y no cubiertos, con archivo y línea.
 ```
 
-No toca nada. La respuesta (en `inv-investigador.md`) te sirve para escribir mejores SUCCESS_CRITERIA en el packet siguiente.
+El rol de investigación solicita solo lectura; configura preparación y tests en `null` si no quieres lanzar esos comandos. Revisa configuración de agentes y entorno. La respuesta (en `inv-investigador.md`) te sirve para escribir mejores SUCCESS_CRITERIA en el packet siguiente.
 
 ## 11. Una ejecución completa, de principio a fin
 
 1. **Prepara** el packet en `handoffs\<id>\packet.md` dentro del proyecto. Comprueba que `handoffs/` está en `.git\info\exclude`.
 2. **Valida** con `--dry-run`: debe terminar en "todo en orden".
-3. **Calcula el hash** con `Get-FileHash` y **aprueba** escribiendo el id y los 8 primeros caracteres.
+3. **Calcula el hash** con `Get-FileHash` **antes** de lanzar, revisa y registra la configuración y **aprueba** escribiendo el ID y los ocho primeros caracteres. Al lanzar, comprueba que `PACKET_SHA256` coincide con la huella aprobada; si no, Ctrl+C una vez y no sigas. Es una detección posterior al arranque, no prevención.
 4. **Lanza** el mismo comando sin `--dry-run`. Puedes dejarlo trabajar; cada minuto avisa de que sigue vivo.
 5. **Lee** `resultado.md` y la respuesta del revisor (`iterN-revisor.md` o `rev-revisor.md`).
 6. **Decide:** integra (PASS), corrige el packet (FAIL) o resuelve lo que motivó la parada (STOP).
@@ -335,10 +343,10 @@ No toca nada. La respuesta (en `inv-investigador.md`) te sirve para escribir mej
 
 ## 13. Si algo falla
 
-Mira primero [Limitaciones conocidas](../README.md#limitaciones-conocidas) en el README y, para validar tu instalación, [`pruebas/PRUEBA-WINDOWS.md`](../pruebas/PRUEBA-WINDOWS.md). Los casos más habituales:
+Mira primero [Seguridad y limitaciones conocidas](../README.es.md#seguridad-y-limitaciones-conocidas) en el README y, para validar tu instalación, [`pruebas/PRUEBA-WINDOWS.md`](../pruebas/PRUEBA-WINDOWS.md). Los casos más habituales:
 
 - **"La rama handoff/<id> ya existe":** el id ya se usó. Pon otro id (por ejemplo, añade `-r`).
-- **El revisor Codex para sin revisar:** créditos de Codex agotados. Pon `revisor: claude`.
+- **El revisor Codex para sin revisar:** comprueba el motivo, incluida la disponibilidad de cuota. Cualquier cambio de motor requiere decisión humana y debe preservar la independencia exigida; no sustituyas automáticamente un revisor por el mismo motor que implementó.
 - **`git push` rechazado con GH007:** el email del commit no es tu dirección noreply de GitHub.
 - **Claude Code se niega a lanzar un script con `-ExecutionPolicy Bypass`:** lánzalo tú en tu terminal. No añadas permisos para saltarlo.
 
@@ -347,9 +355,9 @@ Mira primero [Limitaciones conocidas](../README.md#limitaciones-conocidas) en el
 - **Baseline:** el commit desde el que se parte. Siempre su SHA completo.
 - **Candidato:** el resultado que se revisa (un commit o los cambios del worktree).
 - **SHA:** el identificador único de un commit (40 caracteres).
-- **Hash SHA-256:** huella digital de un archivo; si cambia un solo carácter, cambia la huella.
+- **Hash SHA-256:** huella digital de bytes, útil para verificar integridad contra una referencia de confianza; no autentica al aprobador.
 - **Worktree:** una segunda copia de trabajo del mismo repositorio, en otra carpeta.
 - **Diff:** la lista de diferencias entre dos versiones.
 - **CI:** las comprobaciones automáticas que GitHub ejecuta en cada PR.
 - **Sandbox:** un entorno que limita lo que un programa puede hacer.
-- **MCP:** conectores que dan herramientas extra a una IA (navegador, búsqueda…). El orquestador los desactiva.
+- **MCP:** conectores que dan herramientas extra a una IA (navegador, búsqueda…). El orquestador solicita desactivar integraciones MCP en sus llamadas a agentes, dentro de los mecanismos de cada CLI.
