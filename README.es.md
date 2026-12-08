@@ -15,7 +15,7 @@ Tú defines la tarea. Los agentes trabajan. El orquestador aplica reglas explíc
 
 Anteriormente **Orquestador Handoffs** (mismo proyecto e historial).
 
-> **Código actual: 2.2.1.** La CLI, las claves del packet y los informes generados utilizan el español. El orquestador está en desarrollo activo; la [línea de seguridad y robustez](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) todavía no está concluida.
+> **Candidato a publicación: 3.0.0. Publicación pendiente.** La CLI, las claves del packet y los informes generados utilizan el español. El orquestador está en desarrollo activo; la [línea de seguridad y robustez](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) todavía no está concluida.
 
 ## Por qué HandoffCircuit
 
@@ -51,7 +51,7 @@ El diagrama simplifica el modo implementar; omite paradas anticipadas y errores.
 
 ## Requisitos
 
-- Node.js 18 o posterior (mínimo documentado para 2.2.1) y Git.
+- Node.js 18 o posterior y Git para el orquestador. El [harness simulado](pruebas/simulados/README.md) requiere Node.js 18.14.0 como mínimo. Sus trabajos de CI en Windows y Ubuntu usan Node.js 24.12.0.
 - [Claude Code](https://code.claude.com) y/o [Codex CLI](https://developers.openai.com/codex), con sesión iniciada y disponibles en el `PATH`. La revisión cruzada entre ambos requiere los dos.
 - Un repositorio Git de confianza y comandos de preparación/tests revisados expresamente. Utiliza un proyecto desechable para la primera ejecución.
 
@@ -63,15 +63,20 @@ Empieza en una copia de confianza y desechable. **No ejecutes preparación, test
 
 ### 1. Obtén el script
 
-Clona este repositorio en una carpeta de herramientas externa al proyecto donde quieras usarlo. Revisa la revisión que instalas y anota su SHA completo. El orquestador no necesita `npm install`.
+Cuando se publique 3.0.0, obtén el SHA completo del commit en la publicación oficial de `ArlanzaCapital/handoff-circuit`. Si la publicación indica una etiqueta, verifica que resuelva al mismo commit. Usa una carpeta de herramientas externa al proyecto donde quieras usarlo. Revisa y registra el commit fijado. El orquestador no necesita `npm install`.
 
 Por ejemplo, desde tu carpeta de herramientas en PowerShell:
 
 ```powershell
-git clone https://github.com/ArlanzaCapital/handoff-circuit.git
-$O = (Resolve-Path .\handoff-circuit\orquestar.mjs).Path
-$Tools = Split-Path $O
-git -C $Tools rev-parse HEAD
+git clone --no-checkout https://github.com/ArlanzaCapital/handoff-circuit.git
+$Tools = (Resolve-Path .\handoff-circuit).Path
+$ReleaseCommit = '<SHA completo del commit de la publicación oficial 3.0.0>'
+if ($ReleaseCommit -notmatch '^[0-9a-f]{40}$') { throw 'Indica primero el SHA oficial.' }
+git -C $Tools checkout --detach $ReleaseCommit
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo materializar el commit fijado.' }
+$InstalledCommit = git -C $Tools rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $InstalledCommit -ine $ReleaseCommit) { throw 'El commit no coincide.' }
+$O = (Resolve-Path (Join-Path $Tools 'orquestar.mjs')).Path
 ```
 
 Mantén `orquestar.mjs` y su configuración bajo tu control. Lee el `orquestador.config.json` incluido: contiene comandos npm de ejemplo, no valores universales seguros para cualquier proyecto.
@@ -128,7 +133,7 @@ node $O .\handoffs\001\packet.md --config .\orquestador.config.json --dry-run
 
 El dry-run comprueba entradas, referencias a commits, destinos y disponibilidad de las CLI (incluidas consultas de versión), sin crear el worktree de la ejecución ni iniciar tareas de implementación/revisión/investigación. No es una auditoría de seguridad ni demuestra que los comandos o la configuración de agentes sean seguros.
 
-Revisa el JSON del plan, los comandos, permisos, configuración heredada y documentos externos con autoridad. Registra el ID y el valor completo de `PLAN_SHA256` que aprueba el propietario. Conserva ese valor como `$PlanAprobado`. Cada cambio material requiere otra revisión y aprobación. Evita secretos en los comandos, que aparecen en la vista previa y el expediente.
+Revisa el JSON del plan, los comandos, permisos, configuración heredada y documentos externos con autoridad. Registra el ID y el valor completo de `PLAN_SHA256` que aprueba el propietario. Conserva ese valor como `$PlanAprobado`. No alimentes la ejecución con una huella recién calculada sin aprobación humana. Cada cambio material requiere otra revisión y aprobación. Evita secretos en los comandos, que aparecen en la vista previa y el expediente.
 
 La vista aprobable termina con una sola línea PLAN_SHA256. Si indica solo diagnóstico, fija los SHA completos y repite el dry-run. En Windows, revisa las restricciones de argumentos de CLI antes de reutilizar configuraciones. [Migración A3](docs/MIGRACION-A3.md).
 
@@ -180,7 +185,7 @@ El prompt de revisión pide una declaración en primera línea como `VEREDICTO: 
 | --- | --- |
 | `0` | `PASS`, investigación completada (`TERMINADA`) o dry-run completado. Un dry-run solo diagnóstico carece de huella aprobable. |
 | `1` | `FAIL` |
-| `2` | `STOP` de validación o del flujo |
+| `2` | `STOP` de validación (incluidas opciones desconocidas o duplicadas) o del flujo |
 | `3` | Error interno o de uso |
 
 </details>
@@ -212,7 +217,7 @@ manifiesto.sha256
 
 `resultado.md` registra roles previstos, consultas de versión de las CLI, si el orquestador solicitó un modelo, lanzamientos iniciados, actividad confirmada de la CLI y si la revisión fue cruzada. El modelo efectivo figura sin evidencia. En Windows, un lanzamiento iniciado registra el arranque del intérprete que invoca la CLI. El informe cubre los STOP anticipados desde que existen la carpeta de ejecución y el log.
 
-Con más de 20.000 unidades UTF-16 de salida de tests, el prompt conserva el principio y el final e indica el tramo central omitido. Incluye la ruta y el SHA-256 del log completo y pide al revisor que lo lea antes de decidir. El log y su entrada en el manifiesto se conservan íntegros.
+Con más de 20.000 unidades UTF-16 de salida de tests, el prompt conserva el principio y el final e indica el tramo central omitido. Incluye la ruta y el SHA-256 del log completo y pide al revisor que lo lea antes de decidir. El log y su entrada en el manifiesto se conservan íntegros. El acceso efectivo de Claude Code a un log fuera de su worktree no se ha verificado con una CLI real; el prompt indica al revisor que emita un veredicto de parada si no puede leer evidencia necesaria.
 
 Pueden existir otros archivos de preparación, stderr, investigación y revisión. Los diffs grandes se conservan, pero no se insertan íntegros en el prompt del revisor por encima del límite configurado (120.000 caracteres por defecto).
 
@@ -231,6 +236,8 @@ El informe propone comandos de integración cuando se acepta una implementación
 ## Seguridad y limitaciones conocidas
 
 **Es un coordinador de flujo de trabajo, no un sandbox ni una frontera de seguridad.** Utilízalo únicamente con repositorios, comandos y un entorno de confianza, adecuados para los datos expuestos a agentes y subprocesos.
+
+- Para una primera ejecución, utiliza un proyecto desechable de confianza. Para un repositorio externo, inspecciona y establece la confianza del baseline y el candidato, la configuración de agentes, el código que esta invoca, los comandos y el entorno antes del dry-run y antes de autorizar una sesión de trabajo. El dry-run invoca las CLI seleccionadas para consultar sus versiones. Desactivar preparación y tests reduce la exposición, pero no establece confianza: los hooks y demás configuración heredada pueden seguir invocando código controlado por el candidato. El código potencialmente hostil sin aislamiento externo efectivo queda fuera del perfil soportado; no expongas credenciales ni datos sensibles a un entorno de ejecución no saneado. Esta política es procedimental, no un sandbox impuesto por el script.
 
 - La preparación y los tests configurados se ejecutan localmente con los permisos de quien lanza el script. Los subprocesos de agentes, la preparación y los tests heredan el entorno del proceso, que puede contener credenciales. La preparación y los tests pueden leer/escribir fuera del worktree o utilizar la red. Los permisos de las herramientas del agente no limitan estos comandos.
 - En revisar, inspecciona los tests configurados y cualquier preparación habilitada en el packet antes de autorizar la ejecución. Investigar omite ambos comandos y aplica las restricciones de solo lectura de la CLI. Su aplicación depende de la plataforma y de la configuración.
@@ -304,7 +311,8 @@ Ejecuta el comando correspondiente desde el worktree registrado, con una CLI ins
 - [Comprobaciones Windows con CLI reales](pruebas/PRUEBA-WINDOWS.md) — comprobaciones manuales, no integración continua.
 - [Historial de cambios](CHANGELOG.md) — historial del código; consulta el alcance de las validaciones registradas.
 - [Hoja de ruta de seguridad y robustez](https://github.com/ArlanzaCapital/handoff-circuit/issues/2).
-- [Hoja de ruta de lanzamiento abierto](https://github.com/ArlanzaCapital/handoff-circuit/issues/4) — la demo sintética reproducible, instalación más sencilla y CI están previstas, no se anuncian como disponibles hoy.
+- [Harness simulado](pruebas/simulados/README.md) y su [flujo de CI para Windows y Linux](.github/workflows/simulated-harness.yml).
+- [Hoja de ruta de lanzamiento abierto](https://github.com/ArlanzaCapital/handoff-circuit/issues/4).
 - [Cómo contribuir](CONTRIBUTING.md) y [código de conducta](CODE_OF_CONDUCT.md).
 - [Política de seguridad y comunicación privada](SECURITY.md).
 

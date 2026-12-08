@@ -4,7 +4,9 @@
 
 HandoffCircuit coordinates coding agents and records evidence. It is not an operating-system sandbox, an assurance of model correctness, or an authentication mechanism for human approval. Read the [known limits](README.md#security-and-known-limits) before use.
 
-The project is under active development. Please identify the exact affected commit, the script version and relevant CLI versions. The current public code is 2.2.1; security and reliability work is tracked in [#2](https://github.com/ArlanzaCapital/handoff-circuit/issues/2). No maintenance commitment for older revisions, security certification or fixed remediation SLA is asserted.
+Use only trusted repositories (including both baseline and candidate), commands, inherited agent configuration and execution environments. A disposable trusted project is recommended for learning. Establish trust before the dry run, which invokes the selected CLIs for version diagnostics, and before authorizing work. Disabling preparation and tests does not prevent inherited hooks or other configuration from invoking candidate-controlled code. Potentially hostile code without effective external isolation is outside the supported profile. Do not expose sensitive data or credentials to an unsanitized environment. These are usage conditions, not an enforced isolation boundary. Agent instructions and human review govern scope, prohibitions, test preservation and some stop conditions. The script does not enforce them all mechanically. Agent and command subprocesses inherit the launcher environment and can have access beyond the worktree.
+
+The project is under active development. Please identify the exact affected commit, the script version and relevant CLI versions. This revision is the 3.0.0 release candidate. Publication is pending. Security and reliability work is tracked in [#2](https://github.com/ArlanzaCapital/handoff-circuit/issues/2). No maintenance commitment for older revisions, security certification or fixed remediation SLA is asserted.
 
 ## Report a suspected vulnerability privately
 

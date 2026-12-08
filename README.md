@@ -15,7 +15,7 @@ You define the task. The agents do the work. The orchestrator applies explicit r
 
 Formerly **Orquestador Handoffs** (same project and history).
 
-> **Current code: 2.2.1.** The CLI, packet keys and generated reports use Spanish. The orchestrator is under active development; the [security and reliability work](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) is not yet complete.
+> **Release candidate: 3.0.0. Publication pending.** The CLI, packet keys and generated reports use Spanish. The orchestrator is under active development; the [security and reliability work](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) is not yet complete.
 
 ## Why HandoffCircuit?
 
@@ -51,7 +51,7 @@ The diagram simplifies the implementation mode; early stops and errors are omitt
 
 ## Requirements
 
-- Node.js 18 or later (minimum documented for 2.2.1) and Git.
+- Node.js 18 or later and Git for the orchestrator. The [simulated harness](pruebas/simulados/README.md) has a separate minimum of Node.js 18.14.0. Its Windows and Ubuntu CI jobs use Node.js 24.12.0.
 - [Claude Code](https://code.claude.com) and/or [Codex CLI](https://developers.openai.com/codex), authenticated and available on your `PATH`. Cross-review between the two requires both.
 - A trusted Git repository and explicitly reviewed preparation/test commands. Use a disposable project for your first run.
 
@@ -63,15 +63,20 @@ Start with a trusted, disposable checkout. **Do not run preparation, tests or ag
 
 ### 1. Get the script
 
-Clone this repository into a tools directory outside the project you intend to use. Review the revision you install and record its full commit SHA. No `npm install` is required for the orchestrator itself.
+Once 3.0.0 is published, obtain its full commit SHA from the official release in `ArlanzaCapital/handoff-circuit`. If the release names a tag, verify that it resolves to the same commit. Use a tools directory outside the project you intend to use. Review and record the pinned commit. The orchestrator requires no `npm install`.
 
 For example, from your tools directory in PowerShell:
 
 ```powershell
-git clone https://github.com/ArlanzaCapital/handoff-circuit.git
-$O = (Resolve-Path .\handoff-circuit\orquestar.mjs).Path
-$Tools = Split-Path $O
-git -C $Tools rev-parse HEAD
+git clone --no-checkout https://github.com/ArlanzaCapital/handoff-circuit.git
+$Tools = (Resolve-Path .\handoff-circuit).Path
+$ReleaseCommit = '<full commit SHA from the official 3.0.0 release>'
+if ($ReleaseCommit -notmatch '^[0-9a-f]{40}$') { throw 'Set the official commit SHA first.' }
+git -C $Tools checkout --detach $ReleaseCommit
+if ($LASTEXITCODE -ne 0) { throw 'Could not check out the pinned commit.' }
+$InstalledCommit = git -C $Tools rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $InstalledCommit -ine $ReleaseCommit) { throw 'Commit mismatch.' }
+$O = (Resolve-Path (Join-Path $Tools 'orquestar.mjs')).Path
 ```
 
 Keep `orquestar.mjs` and its configuration under your control. Read the supplied `orquestador.config.json`: it contains example npm preparation and test commands, not safe universal defaults for every project.
@@ -128,7 +133,7 @@ node $O .\handoffs\001\packet.md --config .\orquestador.config.json --dry-run
 
 The dry run checks inputs, commit references, destinations and CLI availability (including version queries) without creating the run worktree or starting implementation/review/investigation tasks. It is not a security audit. It does not prove that the configured commands or agent setup are safe.
 
-Review the plan JSON, commands, permissions, inherited configuration and external documents with authority. Record the ID and the full `PLAN_SHA256` approved by the owner. Keep that value as `$PlanAprobado`. Material changes require a fresh review and approval. Keep secrets out of commands because the preview and evidence include them.
+Review the plan JSON, commands, permissions, inherited configuration and external documents with authority. Record the ID and the full `PLAN_SHA256` approved by the owner. Keep that value as `$PlanAprobado`. Do not feed a freshly calculated digest into execution without human approval. Material changes require a fresh review and approval. Keep secrets out of commands because the preview and evidence include them.
 
 A usable preview ends with a single PLAN_SHA256 line. If it reports diagnostic-only, pin the complete commit SHAs and repeat the dry run. On Windows, review the CLI argument restrictions before reusing an existing configuration. [A3 migration notes](docs/MIGRACION-A3.md).
 
@@ -180,7 +185,7 @@ The review prompt requests a first-line declaration such as `VEREDICTO: PASS`. I
 | --- | --- |
 | `0` | `PASS`, completed investigation (`TERMINADA`), or completed dry run. A diagnostic-only dry run has no approval digest. |
 | `1` | `FAIL` |
-| `2` | `STOP` during validation or the workflow |
+| `2` | `STOP` during validation (including unknown or duplicate options) or the workflow |
 | `3` | Internal or usage error |
 
 </details>
@@ -212,7 +217,7 @@ manifiesto.sha256
 
 `resultado.md` records planned roles, CLI version checks, whether the orchestrator requested a model, initiated launches, confirmed CLI activity and whether the review used different engines. It marks effective models as unverified. On Windows, an initiated launch records the shell that invokes the CLI. The report records early STOPs once the run directory and log exist.
 
-For test output above 20,000 UTF-16 code units, the reviewer prompt keeps the beginning and end and identifies the omitted middle. It gives the full log path and SHA-256 and directs the reviewer to read that log before deciding. The stored test log and its manifest entry contain the full recorded output.
+For test output above 20,000 UTF-16 code units, the reviewer prompt keeps the beginning and end and identifies the omitted middle. It gives the full log path and SHA-256 and directs the reviewer to read that log before deciding. The stored test log and its manifest entry contain the full recorded output. Actual access by Claude Code to a log outside its worktree has not been verified with a real CLI; the prompt tells the reviewer to return a stop verdict if required evidence is inaccessible.
 
 Additional preparation, stderr, investigation and review-mode files may be present. Large diffs are saved but not inserted in full into the reviewer prompt above the configured limit (120,000 characters by default).
 
@@ -231,6 +236,8 @@ The report provides suggested integration commands for an accepted implementatio
 ## Security and known limits
 
 **This is a workflow coordinator, not a sandbox or security boundary.** Use it only with trusted repositories, commands and an environment appropriate for the data exposed to agents and subprocesses.
+
+- For a first run, use a trusted disposable project. For an external repository, inspect and establish trust in both baseline and candidate, agent configuration, referenced code, commands and the environment before the dry run and before authorizing a work session. The dry run invokes the selected CLIs for version diagnostics. Disabling preparation and tests reduces exposure but does not establish trust: inherited hooks and other configuration can still invoke candidate-controlled code. Potentially hostile code without effective external isolation is outside the supported profile; do not expose sensitive data or credentials to an unsanitized execution environment. This policy is procedural, not an enforced sandbox.
 
 - Preparation and configured tests execute locally with the launching user's permissions. The agent subprocesses, preparation and tests inherit the process environment, which may contain credentials. Preparation and tests may read/write beyond the worktree or use the network. Agent-tool restrictions do not constrain these commands.
 - In review, inspect configured tests and any preparation enabled in the packet before authorizing execution. Investigation removes these two command launches. The investigator still uses the CLI's read-only role restrictions. Those restrictions depend on the platform and configuration.
@@ -304,7 +311,8 @@ Run the relevant command from the recorded worktree, using a compatible installe
 - [Windows real-CLI checks](pruebas/PRUEBA-WINDOWS.md) — manual checks, not continuous integration.
 - [Changelog](CHANGELOG.md) — code history; consult the scope of the recorded validations.
 - [Security and reliability roadmap](https://github.com/ArlanzaCapital/handoff-circuit/issues/2).
-- [Open-source launch roadmap](https://github.com/ArlanzaCapital/handoff-circuit/issues/4) — reproducible synthetic demo, easier installation and CI are planned, not advertised as available today.
+- [Simulated harness](pruebas/simulados/README.md) and its [Windows and Linux CI workflow](.github/workflows/simulated-harness.yml).
+- [Open-source launch roadmap](https://github.com/ArlanzaCapital/handoff-circuit/issues/4).
 - [Contributing](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md).
 - [Security policy and private disclosure](SECURITY.md).
 
