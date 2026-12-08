@@ -14,7 +14,7 @@ node pruebas/simulados/ejecutar-pruebas.mjs --controles
 node pruebas/simulados/ejecutar-pruebas.mjs --orquestador RUTA_LOCAL
 ~~~
 
-La ejecución predeterminada incluye los controles del harness y los 73 escenarios (50 de A1+A2 y 23 de A4). La opción `--casos` admite identificadores completos separados por comas. Ejecuta una selección parcial y omite los controles generales, incluidos dry-run y los rechazos integrados. Usa `--orquestador` para probar una copia local de confianza de una versión posterior. El harness registra la huella de los bytes copiados y comprueba su identidad durante la campaña. Una versión que cambie el contrato de lanzamiento o informe puede requerir adaptar el harness y volver a revisar sus expectativas.
+La ejecución predeterminada incluye los controles del harness y los 73 escenarios (50 de A1+A2 y 23 de A4), además de las sondas preventivas A3. La opción `--casos` admite identificadores completos separados por comas. Ejecuta una selección parcial y omite los controles generales, incluidos dry-run y los rechazos integrados. Usa `--orquestador` para probar una copia local de confianza de una versión posterior. El harness registra la huella de los bytes copiados y comprueba su identidad durante la campaña. Una versión que cambie el contrato de lanzamiento o informe puede requerir adaptar el harness y volver a revisar sus expectativas.
 
 | Salida del harness | Significado |
 | --- | --- |
@@ -54,3 +54,15 @@ Los casos de A4 verifican el orden del cotejo de commits, las fases antes y desp
 ## Propuesta de CI
 
 Crear una matriz con `windows-latest` y `ubuntu-latest`. Hacer checkout sin persistir credenciales, fijar un Node LTS en ambos jobs y registrar `node --version` y `git --version`. Comprobar la sintaxis de los módulos del harness, ejecutar la campaña completa con la orden predeterminada y usar su código como resultado del job. Establecer un límite inicial de 30 minutos por job y registrar la duración. Usar `pull_request`, permisos `contents: read` y un entorno sin secretos. Conservar como artefacto de CI el resumen y las evidencias del directorio temporal de esa ejecución cuando el origen del código sea de confianza. La primera CI debe verificar en ambos sistemas todos los escenarios y controles, incluidos los modos de lanzamiento. En Ubuntu hay que corroborar la sonda de caché, los rechazos integrados, el dry-run y la supervisión de plazo y cancelación del harness. En Windows hay que verificar Git y el tratamiento de las rutas temporales y sus alias 8.3. La acreditación del lanzamiento y la terminación nativos requeriría comprobaciones específicas.
+
+
+## Sondas de aprobación A3
+
+Ejecuta `node pruebas/simulados/ejecutar-pruebas.mjs --a3` para la selección focal. La ejecución predeterminada incluye esas sondas después de los 73 escenarios y los controles históricos. Para comparar con la base autorizada usa `--a3-anterior --orquestador RUTA_AL_SCRIPT_A4`. Esta selección espera observar trabajo simulado pese a una huella inválida o ajena. Sus resultados y los del candidato se identifican por el hash del script en resultados.json.
+
+Cada caso admitido obtiene su aprobación sintética de un dry-run vigilado en el mismo repositorio. Sus diagnósticos y registros de lanzamiento se conservan aparte, bajo consulta-* en el fixture. El evaluador histórico recibe las invocaciones del intento efectivo. Las cabeceras inválidas alcanzan la validación original con un argumento hexadecimal completo. En las sondas negativas se compara el inventario del repositorio, incluidos refs e índice, y se comprueba la ausencia de consultas a motores, comandos, rama, worktree y resultados. La prueba de referencias mutables simula en memoria la respuesta Git para HEAD en dry-run. La lista de operaciones nativas permitidas permanece intacta. El simulador de versión sustituye las entradas exclusivamente en el fixture de carrera. El ensayo que cambia los bytes del orquestador usa una copia privada y mide su nueva identidad antes del siguiente lanzamiento.
+
+Los 49 controles anteriores y sus evaluadores sustantivos se conservan. En el expediente de entrega, el inventario de archivos y el diff permiten revisar los cambios del lanzador, el simulador y la precarga. Los resultados incluyen duración de pared, CPU y pico de memoria del proceso padre. Los hijos no están incluidos en estas dos últimas métricas.
+
+
+La selección permanente de A3 cubre límites numéricos, marcadores de aprobación imitados, diagnósticos de configuración y rechazos antes de iniciar implementar e investigar. En Windows se incluyen entradas incompatibles con cmd.exe y una ejecución con herramientas legítimas. La puerta del harness valida y concilia los argumentos solicitados. El resumen saneado de CI publica el recuento y el resultado de A3 junto con las acreditaciones históricas.

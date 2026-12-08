@@ -124,18 +124,18 @@ The body must describe the real task, not just the header. For instance, constra
 
 ```powershell
 node $O .\handoffs\001\packet.md --config .\orquestador.config.json --dry-run
-Get-FileHash .\handoffs\001\packet.md -Algorithm SHA256
-Get-FileHash .\orquestador.config.json -Algorithm SHA256
 ```
 
 The dry run checks inputs, commit references, destinations and CLI availability (including version queries) without creating the run worktree or starting implementation/review/investigation tasks. It is not a security audit. It does not prove that the configured commands or agent setup are safe.
 
-Review the packet, configuration, selected commits, commands, agent permissions and environment. Record your approval before execution (packet ID and at least the first eight characters of its SHA-256; keep the full hashes of the packet and configuration). This is a human procedure, not a technical authorization gate. The script does **not** wait for or authenticate human approval, nor enforce the recorded hashes of the approved inputs.
+Review the plan JSON, commands, permissions, inherited configuration and external documents with authority. Record the ID and the full `PLAN_SHA256` approved by the owner. Keep that value as `$PlanAprobado`. Material changes require a fresh review and approval. Keep secrets out of commands because the preview and evidence include them.
+
+A usable preview ends with a single PLAN_SHA256 line. If it reports diagnostic-only, pin the complete commit SHAs and repeat the dry run. On Windows, review the CLI argument restrictions before reusing an existing configuration. [A3 migration notes](docs/MIGRACION-A3.md).
 
 Only after those checks, run the real task:
 
 ```powershell
-node $O .\handoffs\001\packet.md --config .\orquestador.config.json
+node $O .\handoffs\001\packet.md --config .\orquestador.config.json --approved-sha256 $PlanAprobado
 ```
 
 ### 5. Inspect the result
@@ -178,9 +178,9 @@ The review prompt requests a first-line declaration such as `VEREDICTO: PASS`. I
 
 | Exit code | Outcome |
 | --- | --- |
-| `0` | `PASS` or completed investigation (`TERMINADA`) |
+| `0` | `PASS`, completed investigation (`TERMINADA`), or completed dry run. A diagnostic-only dry run has no approval digest. |
 | `1` | `FAIL` |
-| `2` | `STOP` |
+| `2` | `STOP` during validation or the workflow |
 | `3` | Internal or usage error |
 
 </details>
@@ -205,6 +205,8 @@ iter1-tests.txt               # if tests ran
 iter1-revisor.prompt.md       # if review ran
 iter1-revisor.md
 worktree-estado-final.txt
+plan.json
+aprobacion.json
 manifiesto.sha256
 ```
 
@@ -222,7 +224,7 @@ Compare the hash of a result file with its entry in the manifest:
 Get-FileHash .\resultado.md -Algorithm SHA256
 ```
 
-Hashes identify stored bytes and support an integrity check against a trusted reference. They do not authenticate the approver, prove a review correct, bind approval to the effective configuration, or establish that the environment was hermetic. The original packet hash does not cover the configuration file. The manifest is not signed. Compare the startup `PACKET_SHA256` with the approved value; if it differs, request interruption with Ctrl+C once and do not continue. This detects a discrepancy after startup; it does not prevent it. Preparation may already have started.
+Verify `plan.json` against the approved digest and `aprobacion.json` against the manifest. The script compares the digest before creating resources or querying engines in an effective run. Human approval remains external. CLI versions are runtime observations outside the preventive digest. The comparison does not establish the effective model, external binary identity or the entire environment. [A3 migration notes (Spanish)](docs/MIGRACION-A3.md).
 
 The report provides suggested integration commands for an accepted implementation. Review them yourself. `commit_policy: none` still stages changes; `orchestrator` can create commits on the handoff branch. Only a human decides whether and how to integrate them. Preserve evidence before discarding a failed attempt.
 
@@ -260,7 +262,8 @@ The report provides suggested integration commands for an accepted implementatio
 
 | Control | Type | Rationale | Maintenance |
 | --- | --- | --- | --- |
-| Packet approval with ID and hash | H | Know the authorized inputs; the script does not check approval. | Keep as a practice. |
+| Owner approval | H | Record the ID and full PLAN_SHA256 externally. | Review the plan. |
+| Plan correspondence | E | Compare PLAN_SHA256 before creating resources or starting work. | Verify plan.json. |
 | Separate worktree | E | Separate working copies and branches, not a security boundary. | Keep. |
 | Final main-checkout check | E (reports) | Report discrepancies, not prevent them. | Keep. |
 | Claude role tool permissions and `Edit(/**)` | E | Limit permitted tool actions; a broader edit rule was rejected in historical checks. | Keep. |

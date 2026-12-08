@@ -7,6 +7,7 @@ import util from 'node:util';
 import { CASOS, CASO_CACHE, CASOS_A4 } from './escenarios.mjs';
 import { seleccionar, indexarFilas, evaluar } from './evaluador.mjs';
 import { Campana, ejecutarCaso, prepararEjecucion, controlesPreventivos, controlesProceso, exigirVersion, MIN_NODE } from './ejecucion.mjs';
+import { sondasA3 } from './aprobacion.mjs';
 import { autopruebas } from './autopruebas.mjs';
 import { acreditarA2 } from './acreditar-a2.mjs';
 import integridad from './integridad.cjs';
@@ -15,14 +16,14 @@ import puerta from './puerta.cjs';
 const catalogo = [...CASOS, CASO_CACHE, ...CASOS_A4];
 const { ParadaSeguridad } = puerta;
 const { expedienteInventario, formarSello, SELLO, verificarSello } = integridad;
-const ayuda = 'node pruebas/simulados/ejecutar-pruebas.mjs [--casos A1-01,A2-CACHE | --controles | --listar] [--orquestador RUTA]';
+const ayuda = 'node pruebas/simulados/ejecutar-pruebas.mjs [--casos A1-01,A2-CACHE | --controles | --listar | --a3 | --a3-anterior] [--orquestador RUTA]';
 
 function opciones() {
   const { values } = util.parseArgs({ options: {
     casos: { type: 'string' }, controles: { type: 'boolean' }, listar: { type: 'boolean' },
-    ayuda: { type: 'boolean', short: 'h' }, orquestador: { type: 'string' },
+    a3: { type: 'boolean' }, 'a3-anterior': { type: 'boolean' }, ayuda: { type: 'boolean', short: 'h' }, orquestador: { type: 'string' },
   } });
-  if ([values.casos !== undefined, values.controles, values.listar, values.ayuda].filter(Boolean).length > 1) {
+  if ([values.casos !== undefined, values.controles, values.a3, values['a3-anterior'], values.listar, values.ayuda].filter(Boolean).length > 1) {
     throw new Error('Selecciona un modo de ejecución');
   }
   return { ...values, seleccion: seleccionar(catalogo, values.casos) };
@@ -42,6 +43,9 @@ async function principal(op) {
   for (const dir of [exp.bruto, exp.etapa, path.join(exp.etapa, 'evidencias')]) fs.mkdirSync(dir);
   const filas = [];
   const controles = [];
+  const aprobacion = [];
+  let aprobacionCompleta = false;
+  let aprobacionIniciada = false;
   let parada = null;
   let identidad = null;
   let codigo = 0;
@@ -57,7 +61,7 @@ async function principal(op) {
       fileURLToPath(new URL('../../orquestar.mjs', import.meta.url));
     identidad = prepararEjecucion(exp, script);
 
-    if (op.casos === undefined) {
+    if (op.casos === undefined && !op.a3 && !op['a3-anterior']) {
       const muestras = path.join(exp.bruto, 'autopruebas');
       fs.mkdirSync(muestras);
       controles.push(...autopruebas(muestras, identidad.componentes), ...controlesPreventivos(exp, identidad.componentes));
@@ -80,7 +84,7 @@ async function principal(op) {
       campana.dryRun = false;
       campana.rechazoFocal = null;
     }
-    if (!op.controles) {
+    if (!op.controles && !op.a3 && !op['a3-anterior']) {
       for (const caso of op.seleccion) {
         campana.vigente();
         const obs = await ejecutarCaso(caso, exp, identidad.componentes, campana);
@@ -102,6 +106,17 @@ async function principal(op) {
       }
       if (indexarFilas(filas, op.seleccion).size !== op.seleccion.length) throw new Error('Resultados incompletos');
     }
+    if (op.casos === undefined && !op.controles) {
+      // La sonda que varía los bytes del script trabaja en una copia exclusiva.
+      const dir = path.join(exp.bruto, 'aprobacion');
+      fs.mkdirSync(dir);
+      const sub = { bruto: dir, etapa: exp.etapa };
+      const propia = prepararEjecucion(sub, script);
+      aprobacionIniciada = true;
+      await sondasA3(sub, propia.componentes, campana, op['a3-anterior'], aprobacion);
+      aprobacionCompleta = true;
+      console.log(aprobacion.length + ' pruebas de aprobación conformes');
+    }
   } catch (error) {
     codigo = error instanceof ParadaSeguridad ? 2 : 1;
     parada = error.message;
@@ -117,8 +132,9 @@ async function principal(op) {
     procesadoresDisponibles: os.availableParallelism(), memoriaTotalBytes: os.totalmem(), memoriaLibreAlCerrarBytes: os.freemem() };
   const git = identidad?.componentes.git;
   const resumen = { codigo, parada, interrupcion: campana.interrupcion, plataforma: process.platform, arquitectura: process.arch,
-    node: process.version, gitVersion: identidad?.versionGit, gitSha256: git?.hash, orquestador: identidad?.referencia, seleccion: op.controles ? [] : op.seleccion.map((c) => c.id),
-    recursos, controles, casos: filas };
+    node: process.version, gitVersion: identidad?.versionGit, gitSha256: git?.hash, orquestador: identidad?.referencia, seleccion: op.controles || op.a3 || op['a3-anterior'] ? [] : op.seleccion.map((c) => c.id),
+    recursos, controles, aprobacion, aprobacionCompleta,
+    aprobacionEjecutadas: aprobacion.length + Number(aprobacionIniciada && !aprobacionCompleta), casos: filas };
   fs.writeFileSync(path.join(exp.etapa, 'resultados.json'), JSON.stringify(resumen, null, 2) + '\n', { flag: 'wx' });
   if (codigo === 0 || (codigo === 1 && !parada)) {
     fs.writeFileSync(path.join(exp.etapa, SELLO), formarSello(expedienteInventario(exp.etapa)), { flag: 'wx' });

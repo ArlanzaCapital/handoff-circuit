@@ -124,18 +124,18 @@ El cuerpo debe describir la tarea real, no basta la cabecera. Por ejemplo, limit
 
 ```powershell
 node $O .\handoffs\001\packet.md --config .\orquestador.config.json --dry-run
-Get-FileHash .\handoffs\001\packet.md -Algorithm SHA256
-Get-FileHash .\orquestador.config.json -Algorithm SHA256
 ```
 
 El dry-run comprueba entradas, referencias a commits, destinos y disponibilidad de las CLI (incluidas consultas de versión), sin crear el worktree de la ejecución ni iniciar tareas de implementación/revisión/investigación. No es una auditoría de seguridad ni demuestra que los comandos o la configuración de agentes sean seguros.
 
-Revisa el packet, la configuración, los commits seleccionados, los comandos, los permisos de agentes y el entorno. Deja constancia de tu aprobación antes de ejecutar (ID del packet y al menos los ocho primeros caracteres de su SHA-256; conserva las huellas completas del packet y la configuración). Es un procedimiento humano, no una barrera técnica de autorización. El script **no** espera ni autentica la aprobación humana, ni impone las huellas registradas de los contenidos aprobados.
+Revisa el JSON del plan, los comandos, permisos, configuración heredada y documentos externos con autoridad. Registra el ID y el valor completo de `PLAN_SHA256` que aprueba el propietario. Conserva ese valor como `$PlanAprobado`. Cada cambio material requiere otra revisión y aprobación. Evita secretos en los comandos, que aparecen en la vista previa y el expediente.
+
+La vista aprobable termina con una sola línea PLAN_SHA256. Si indica solo diagnóstico, fija los SHA completos y repite el dry-run. En Windows, revisa las restricciones de argumentos de CLI antes de reutilizar configuraciones. [Migración A3](docs/MIGRACION-A3.md).
 
 Solo después de esas comprobaciones, ejecuta el encargo real:
 
 ```powershell
-node $O .\handoffs\001\packet.md --config .\orquestador.config.json
+node $O .\handoffs\001\packet.md --config .\orquestador.config.json --approved-sha256 $PlanAprobado
 ```
 
 ### 5. Examina el resultado
@@ -178,9 +178,9 @@ El prompt de revisión pide una declaración en primera línea como `VEREDICTO: 
 
 | Código de salida | Resultado |
 | --- | --- |
-| `0` | `PASS` o investigación completada (`TERMINADA`) |
+| `0` | `PASS`, investigación completada (`TERMINADA`) o dry-run completado. Un dry-run solo diagnóstico carece de huella aprobable. |
 | `1` | `FAIL` |
-| `2` | `STOP` |
+| `2` | `STOP` de validación o del flujo |
 | `3` | Error interno o de uso |
 
 </details>
@@ -205,6 +205,8 @@ iter1-tests.txt               # si se ejecutaron tests
 iter1-revisor.prompt.md       # si hubo revisión
 iter1-revisor.md
 worktree-estado-final.txt
+plan.json
+aprobacion.json
 manifiesto.sha256
 ```
 
@@ -222,7 +224,7 @@ Compara la huella de un resultado con su entrada en el manifiesto:
 Get-FileHash .\resultado.md -Algorithm SHA256
 ```
 
-Las huellas identifican los bytes guardados y permiten comprobar integridad frente a una referencia de confianza. No autentican al aprobador, demuestran que la revisión sea correcta, vinculan la aprobación a la configuración efectiva ni acreditan un entorno hermético. El hash del packet original no cubre la configuración. El manifiesto no está firmado. Compara `PACKET_SHA256` al arrancar con el valor aprobado; si difiere, solicita la interrupción con Ctrl+C una vez y no sigas. Es detección posterior al arranque, no prevención: la preparación puede haber comenzado ya.
+Verifica `plan.json` contra la huella aprobada y `aprobacion.json` contra el manifiesto. El script compara la huella antes de crear recursos o consultar motores en ejecución efectiva. La aprobación humana sigue siendo externa. Las versiones CLI se observan al consultar los motores y quedan fuera de la huella preventiva. La comparación tampoco identifica el modelo efectivo, los binarios externos ni el entorno completo. [Migración A3](docs/MIGRACION-A3.md).
 
 El informe propone comandos de integración cuando se acepta una implementación. Revísalos tú. `commit_policy: none` prepara cambios en el índice; `orchestrator` puede crear commits en la rama del handoff. Solo una persona decide si y cómo integrarlos. Conserva evidencias antes de descartar un intento fallido.
 
@@ -260,7 +262,8 @@ El informe propone comandos de integración cuando se acepta una implementación
 
 | Control | Tipo | Motivo | Mantenimiento |
 | --- | --- | --- | --- |
-| Aprobación del packet con ID y hash | H | Conocer las entradas autorizadas; el script no comprueba la aprobación. | Conservar como práctica. |
+| Aprobación por el propietario | H | Conservar el ID y PLAN_SHA256 completos en el registro externo. | Revisar el plan. |
+| Correspondencia del plan | E | Cotejar PLAN_SHA256 antes de crear recursos o iniciar trabajo. | Comprobar plan.json. |
 | Worktree separado | E | Separar copias y ramas, no una frontera de seguridad. | Conservar. |
 | Comprobación final de la copia principal | E (informa) | Informa de discrepancias, no las previene. | Conservar. |
 | Permisos por rol de Claude y `Edit(/**)` | E | Limitar acciones de herramientas; las comprobaciones históricas descartaron permisos de edición más amplios. | Conservar. |

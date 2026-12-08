@@ -63,7 +63,7 @@ Si desarrollas el orquestador, tendrás **dos copias del script**: el clon donde
 packet y configuración aprobados por la persona (procedimiento previo)
    │
    ▼
-1. Comprobaciones previas ── algo mal ──► STOP (no se crea nada)
+1. Valida entradas y coteja PLAN_SHA256 ── algo mal ──► STOP (no se crea nada)
    │
    ▼
 2. Crea el worktree separado (rama handoff/<id>), comprueba su identidad y ejecuta la preparación configurada, si existe
@@ -115,7 +115,7 @@ En **modo investigar**, tras comprobar el worktree del baseline, se lanza al inv
 | **STOP** | Hace falta una decisión humana: algo prohibido, una duda, un control de seguridad, un error… | Lees el motivo y decides. Nunca lo "fuerces". |
 | **TERMINADA** | (Solo investigar.) La investigación está hecha. | Lees `inv-investigador.md`. |
 
-Código de salida del script: `0` PASS o TERMINADA · `1` FAIL · `2` STOP · `3` error de uso.
+Código de salida del script: `0` PASS, TERMINADA o dry-run completado · `1` FAIL · `2` STOP de validación o del flujo · `3` error interno o de uso.
 
 ## 8. Qué protege y qué no
 
@@ -128,9 +128,9 @@ Código de salida del script: `0` PASS o TERMINADA · `1` FAIL · `2` STOP · `3
 
 **Lo que depende de ti (procedimiento humano):**
 
-- Aprobar cada packet antes de lanzarlo, con su ID y al menos los ocho primeros caracteres de su hash. El orquestador no lo comprueba.
-- Calcular el hash con `Get-FileHash` **antes** de lanzar. Es una comprobación humana previa, no una barrera técnica. La línea `PACKET_SHA256` al arrancar permite detectar una discrepancia; Ctrl+C puede llegar tarde.
-- Revisar aparte `orquestador.config.json` o el archivo pasado con `--config`, y registrar su huella: el hash del packet no lo cubre.
+- Revisar el plan del dry-run y registrar el ID junto con su PLAN_SHA256 completo en el procedimiento del propietario.
+- Pasar esa misma huella con `--approved-sha256` al lanzar. Un desacuerdo detiene el flujo antes de crear recursos y consultar motores.
+- Revisar los comandos previstos, los permisos, la configuración heredada y los documentos externos con autoridad. Mantener los secretos fuera de los comandos.
 - Elegir motores distintos cuando se desea revisión cruzada. El script solo avisa en consola si coinciden.
 - Integrar tú. Un hash identifica bytes, no demuestra quién autorizó la ejecución. El manifiesto no está firmado; verifica su integridad contra una referencia de confianza.
 
@@ -173,7 +173,7 @@ El packet es lo más importante: **la IA solo puede hacerlo tan bien como esté 
 2. **Cruza los motores.** Si Codex implementa, que revise Claude, o al revés. Un modelo comparte puntos ciegos consigo mismo.
 3. **Pocas iteraciones.** Deja `max_iteraciones: 2`. Si a la segunda no está, el packet probablemente está mal planteado.
 4. **Siempre `--dry-run` primero.** Comprueba entradas, referencias, destinos y versiones de CLI sin crear el worktree de ejecución; no es una auditoría de seguridad. Te dice el SHA si pusiste `main`.
-5. **Aprueba previamente con el hash que calculas tú**, no con el que te dice un agente: `Get-FileHash`. Revisa y registra también la configuración.
+5. **Aprueba el plan mostrado** y conserva los 64 caracteres de PLAN_SHA256 en el registro externo.
 6. **Elige bien la configuración.** Para tu propio código, la normal del proyecto. Para inspeccionar código ajeno, desactiva preparación y tests. Examina la configuración de agentes, el entorno y los archivos que esa configuración puede invocar.
 7. **Nunca cambies de rama en tu repositorio principal** para preparar un packet. Para obtener SHA: `git fetch` y `git rev-parse`.
 8. **Lee el informe entero**, también con PASS: los hallazgos MENOR suelen traer las comprobaciones pendientes.
@@ -234,14 +234,12 @@ El packet es lo más importante: **la IA solo puede hacerlo tan bien como esté 
    $O = "C:\herramientas\orquestador\orquestar.mjs"
    $C = "C:\herramientas\orquestador\revisar.config.json"
    node $O handoffs\R001\packet.md --config $C --dry-run
-   (Get-FileHash handoffs\R001\packet.md -Algorithm SHA256).Hash.Substring(0,8)
-   Get-FileHash $C -Algorithm SHA256
    # → revisas entradas, configuración y entorno; apruebas antes de lanzar
-   # → apruebas en la conversación: "Apruebo R001-revisar-setup-node <8 caracteres del hash>"
-   node $O handoffs\R001\packet.md --config $C
+   # $PlanAprobado contiene el PLAN_SHA256 del registro aprobado.
+   node $O handoffs\R001\packet.md --config $C --approved-sha256 $PlanAprobado
    ```
 
-5. **Resultado real:** PASS en unos 40 segundos. El revisor comprobó las 5 líneas cambiadas, los pines y los permisos, y listó tres comprobaciones externas: que el SHA corresponde a la etiqueta v7.0.0, los cambios incompatibles de la versión y la CI de la PR. Se hicieron las tres y la PR se integró desde GitHub.
+5. **Resultado histórico, anterior a A3:** PASS en unos 40 segundos. El revisor comprobó las 5 líneas cambiadas, los pines y los permisos, y listó tres comprobaciones externas: que el SHA corresponde a la etiqueta v7.0.0, los cambios incompatibles de la versión y la CI de la PR. Se hicieron las tres y la PR se integró desde GitHub.
 
 ### Ejemplo 2: implementar un cambio pequeño en tu propio código
 
@@ -322,9 +320,9 @@ El rol de investigación solicita solo lectura y omite ambos comandos aunque se 
 ## 11. Una ejecución completa, de principio a fin
 
 1. **Prepara** el packet en `handoffs\<id>\packet.md` dentro del proyecto. Comprueba que `handoffs/` está en `.git\info\exclude`.
-2. **Valida** con `--dry-run`: debe terminar en "todo en orden".
-3. **Calcula el hash** con `Get-FileHash` **antes** de lanzar, revisa y registra la configuración y **aprueba** escribiendo el ID y los ocho primeros caracteres. Al lanzar, comprueba que `PACKET_SHA256` coincide con la huella aprobada; si no, Ctrl+C una vez y no sigas. Es una detección posterior al arranque, no prevención.
-4. **Lanza** el mismo comando sin `--dry-run`. Puedes dejarlo trabajar; cada minuto avisa de que sigue vivo.
+2. **Valida** con `--dry-run`: comprueba que acaba en una línea PLAN_SHA256. Si indica solo diagnóstico, fija los SHA completos y repite el dry-run.
+3. **Aprueba** el contenido del plan y conserva su ID y su PLAN_SHA256 completo.
+4. **Lanza** con el mismo packet y selección de configuración, sustituyendo `--dry-run` por `--approved-sha256 $PlanAprobado`.
 5. **Lee** `resultado.md` y la respuesta del revisor (`iterN-revisor.md` o `rev-revisor.md`).
 6. **Decide:** integra (PASS), corrige el packet (FAIL) o resuelve lo que motivó la parada (STOP).
 7. **Si quieres preguntar** a un agente por lo que hizo, `resultado.md` trae el comando para reabrir su sesión. Antes de escribir, pulsa Shift+Tab hasta ver **plan mode**.
@@ -339,6 +337,7 @@ El rol de investigación solicita solo lectura y omite ambos comandos aunque se 
 | `iterN-*.prompt.md` | Lo que se envió a cada agente |
 | `iterN-implementador.md`, `iterN-revisor.md` | Sus respuestas |
 | `iterN-diff.patch`, `iterN-tests.txt` | Evidencia generada por el orquestador |
+| `plan.json` y `aprobacion.json` | Plan determinista y resultado de la comparación preventiva. [Procedimiento de migración A3](MIGRACION-A3.md) |
 | `worktree-estado-final.txt` | Cómo quedó la copia de trabajo |
 | `resultado.md` | Estado, motivo, recursos Git previstos y acreditados, huellas, motores, lanzamientos, actividad confirmada, sesiones y siguiente paso |
 | `manifiesto.sha256` | Huella de todos los archivos anteriores |

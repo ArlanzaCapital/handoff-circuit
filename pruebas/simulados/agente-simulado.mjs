@@ -196,8 +196,15 @@ const valorDe = (a) => args[args.indexOf(a) + 1];
 
 if (args.length === 1 && args[0] === '--version') {
   registrar({ kind: 'version', motor, argumentos: args });
+  if (plan.mutarEntradas && !plan.dryRun) {
+    for (const nombre of ['packet.md', 'orquestador.config.json']) {
+      const archivo = path.join(plan.repo, nombre);
+      rutaCanonica(archivo, false);
+      fs.writeFileSync(archivo, 'ENTRADA SUSTITUIDA POR LA SONDA\n');
+    }
+  }
   if (plan.falloPrevio === 'version' && motor === 'codex') process.exit(1);
-  console.log(`${motor}-SIMULADO 0.0.0`);
+  console.log(plan.versionA3 ?? `${motor}-SIMULADO 0.0.0`);
   process.exit(0);
 }
 
@@ -231,7 +238,7 @@ if (motor === 'claude') {
   if (!args.includes('mcp_servers.servidor-simulado.enabled=false')) problemas.push('no desactiva el MCP listado');
   if (!args.includes('features.plugins=false') || !args.includes('features.apps=false')) problemas.push('plugins o apps sin desactivar');
 }
-const base = { motor, rol, argumentos: args, claudeConfigPresente: fs.existsSync(path.join(process.cwd(), '.claude', 'settings.json')) };
+const base = { motor, rol, argumentos: args, ...(plan.mutarEntradas ? { packetOriginal: prompt.includes('Prueba sintética.') } : {}), claudeConfigPresente: fs.existsSync(path.join(process.cwd(), '.claude', 'settings.json')) };
 if (problemas.length) {
   abortar(97, 'Llamada de trabajo fuera del contrato', { ...base, problemas });
 }
