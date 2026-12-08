@@ -128,7 +128,7 @@ node $O .\handoffs\001\packet.md --config .\orquestador.config.json --dry-run
 
 El dry-run comprueba entradas, referencias a commits, destinos y disponibilidad de las CLI (incluidas consultas de versión), sin crear el worktree de la ejecución ni iniciar tareas de implementación/revisión/investigación. No es una auditoría de seguridad ni demuestra que los comandos o la configuración de agentes sean seguros.
 
-Revisa el JSON del plan, los comandos, permisos, configuración heredada y documentos externos con autoridad. Registra el ID y el valor completo de `PLAN_SHA256` que aprueba el propietario. Conserva ese valor como `$PlanAprobado`. Cada cambio material requiere otra revisión y aprobación. Evita secretos en los comandos, que aparecen en la vista previa y el expediente.
+Revisa el JSON del plan, los comandos, permisos, configuración heredada y documentos externos con autoridad. Registra el ID y el valor completo de `PLAN_SHA256` que aprueba el propietario. Conserva ese valor como `$PlanAprobado`. No alimentes la ejecución con una huella recién calculada sin aprobación humana. Cada cambio material requiere otra revisión y aprobación. Evita secretos en los comandos, que aparecen en la vista previa y el expediente.
 
 La vista aprobable termina con una sola línea PLAN_SHA256. Si indica solo diagnóstico, fija los SHA completos y repite el dry-run. En Windows, revisa las restricciones de argumentos de CLI antes de reutilizar configuraciones. [Migración A3](docs/MIGRACION-A3.md).
 
@@ -180,7 +180,7 @@ El prompt de revisión pide una declaración en primera línea como `VEREDICTO: 
 | --- | --- |
 | `0` | `PASS`, investigación completada (`TERMINADA`) o dry-run completado. Un dry-run solo diagnóstico carece de huella aprobable. |
 | `1` | `FAIL` |
-| `2` | `STOP` de validación o del flujo |
+| `2` | `STOP` de validación (incluidas opciones desconocidas o duplicadas) o del flujo |
 | `3` | Error interno o de uso |
 
 </details>
@@ -212,7 +212,7 @@ manifiesto.sha256
 
 `resultado.md` registra roles previstos, consultas de versión de las CLI, si el orquestador solicitó un modelo, lanzamientos iniciados, actividad confirmada de la CLI y si la revisión fue cruzada. El modelo efectivo figura sin evidencia. En Windows, un lanzamiento iniciado registra el arranque del intérprete que invoca la CLI. El informe cubre los STOP anticipados desde que existen la carpeta de ejecución y el log.
 
-Con más de 20.000 unidades UTF-16 de salida de tests, el prompt conserva el principio y el final e indica el tramo central omitido. Incluye la ruta y el SHA-256 del log completo y pide al revisor que lo lea antes de decidir. El log y su entrada en el manifiesto se conservan íntegros.
+Con más de 20.000 unidades UTF-16 de salida de tests, el prompt conserva el principio y el final e indica el tramo central omitido. Incluye la ruta y el SHA-256 del log completo y pide al revisor que lo lea antes de decidir. El log y su entrada en el manifiesto se conservan íntegros. El acceso efectivo de Claude Code a un log fuera de su worktree no se ha verificado con una CLI real; el prompt indica al revisor que emita un veredicto de parada si no puede leer evidencia necesaria.
 
 Pueden existir otros archivos de preparación, stderr, investigación y revisión. Los diffs grandes se conservan, pero no se insertan íntegros en el prompt del revisor por encima del límite configurado (120.000 caracteres por defecto).
 
@@ -231,6 +231,8 @@ El informe propone comandos de integración cuando se acepta una implementación
 ## Seguridad y limitaciones conocidas
 
 **Es un coordinador de flujo de trabajo, no un sandbox ni una frontera de seguridad.** Utilízalo únicamente con repositorios, comandos y un entorno de confianza, adecuados para los datos expuestos a agentes y subprocesos.
+
+- Para una primera ejecución, utiliza un proyecto desechable de confianza. Para un repositorio externo, inspecciona y establece la confianza del baseline y el candidato, la configuración de agentes, el código que esta invoca, los comandos y el entorno antes del dry-run y antes de autorizar una sesión de trabajo. El dry-run invoca las CLI seleccionadas para consultar sus versiones. Desactivar preparación y tests reduce la exposición, pero no establece confianza: los hooks y demás configuración heredada pueden seguir invocando código controlado por el candidato. El código potencialmente hostil sin aislamiento externo efectivo queda fuera del perfil soportado; no expongas credenciales ni datos sensibles a un entorno de ejecución no saneado. Esta política es procedimental, no un sandbox impuesto por el script.
 
 - La preparación y los tests configurados se ejecutan localmente con los permisos de quien lanza el script. Los subprocesos de agentes, la preparación y los tests heredan el entorno del proceso, que puede contener credenciales. La preparación y los tests pueden leer/escribir fuera del worktree o utilizar la red. Los permisos de las herramientas del agente no limitan estos comandos.
 - En revisar, inspecciona los tests configurados y cualquier preparación habilitada en el packet antes de autorizar la ejecución. Investigar omite ambos comandos y aplica las restricciones de solo lectura de la CLI. Su aplicación depende de la plataforma y de la configuración.
@@ -304,7 +306,8 @@ Ejecuta el comando correspondiente desde el worktree registrado, con una CLI ins
 - [Comprobaciones Windows con CLI reales](pruebas/PRUEBA-WINDOWS.md) — comprobaciones manuales, no integración continua.
 - [Historial de cambios](CHANGELOG.md) — historial del código; consulta el alcance de las validaciones registradas.
 - [Hoja de ruta de seguridad y robustez](https://github.com/ArlanzaCapital/handoff-circuit/issues/2).
-- [Hoja de ruta de lanzamiento abierto](https://github.com/ArlanzaCapital/handoff-circuit/issues/4) — la demo sintética reproducible, instalación más sencilla y CI están previstas, no se anuncian como disponibles hoy.
+- [Harness simulado](pruebas/simulados/README.md) y su [flujo de CI para Windows y Linux](.github/workflows/simulated-harness.yml).
+- [Hoja de ruta de lanzamiento abierto](https://github.com/ArlanzaCapital/handoff-circuit/issues/4).
 - [Cómo contribuir](CONTRIBUTING.md) y [código de conducta](CODE_OF_CONDUCT.md).
 - [Política de seguridad y comunicación privada](SECURITY.md).
 

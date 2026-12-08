@@ -1,6 +1,6 @@
 # Guía de HandoffCircuit
 
-Guía del candidato A4. Consulta [VERSION](../VERSION) para la versión publicada y la [nota de migración](MIGRACION-A4.md) para los cambios pendientes. · Repositorio: [ArlanzaCapital/handoff-circuit](https://github.com/ArlanzaCapital/handoff-circuit)
+Consulta el [historial de versiones](../CHANGELOG.md) y las notas de migración de [A3](MIGRACION-A3.md) y [A4](MIGRACION-A4.md). · Repositorio: [ArlanzaCapital/handoff-circuit](https://github.com/ArlanzaCapital/handoff-circuit)
 
 Esta guía explica, en lenguaje sencillo, qué es el orquestador, cómo trabaja por dentro y cómo sacarle el máximo partido. Consulta también el [`README.es.md`](../README.es.md) ([English](../README.md)); el comportamiento efectivo lo determina `orquestar.mjs` y la configuración utilizada.
 
@@ -8,7 +8,7 @@ Esta guía explica, en lenguaje sencillo, qué es el orquestador, cómo trabaja 
 
 ## 1. Qué es, en una frase
 
-Un script (`orquestar.mjs`) que **pone a un agente a hacer un trabajo y a otro rol de revisión a examinarlo**, siguiendo reglas fijas, guardando pruebas de todo y **sin que ninguna de las dos pueda integrar nada por su cuenta**. La última palabra siempre la tienes tú.
+Un script (`orquestar.mjs`) que **pone a un agente a hacer un trabajo y a otro rol de revisión a examinarlo**, siguiendo reglas fijas, guardando evidencia de la ejecución. El flujo no realiza la integración. La última palabra siempre la tienes tú.
 
 ## 2. Qué problema resuelve
 
@@ -23,7 +23,7 @@ Haces de **mensajero**. Compartir el razonamiento del implementador puede condic
 
 El orquestador hace ese ir y venir por ti, con tres ventajas:
 
-- **No pierdes el control.** La aprobación es un paso tuyo, previo a cada ejecución (el script no la pide), y nada se integra sin que lo hagas tú.
+- **No pierdes el control.** La aprobación es un paso tuyo, previo a cada ejecución (el script no la pide), y la decisión de integrar corresponde al propietario.
 - **La revisión es separada.** El prompt de revisión aporta la orden, los cambios y los tests, no el razonamiento del implementador. Elegir motores distintos es decisión humana y no garantiza un juicio correcto.
 - **Queda todo registrado.** Qué se pidió, qué se hizo, qué dijeron los tests y qué opinó el revisor, con una "huella digital" (hash SHA-256) de cada pieza.
 
@@ -138,9 +138,9 @@ Código de salida del script: `0` PASS, TERMINADA o dry-run completado · `1` FA
 
 **Lo que NO protege (consulta [Seguridad y limitaciones conocidas](../README.es.md#seguridad-y-limitaciones-conocidas)):**
 
-- **El código del proyecto se ejecuta en tu máquina sin sandbox.** La preparación (`npm ci`) y los tests (`npm test`) los lanza el orquestador con tus permisos. Si el código es malicioso, puede hacer daño. **No ejecutes comandos sobre código que no sea de confianza.** Los procesos heredan el entorno completo del lanzador, incluidas posibles variables con credenciales.
+- **La preparación y los tests del proyecto se ejecutan en tu máquina sin un sandbox impuesto por el orquestador.** La preparación (`npm ci`) y los tests (`npm test`) los lanza el orquestador con tus permisos. Si el código es malicioso, puede hacer daño. **No ejecutes comandos sobre código que no sea de confianza.** Los procesos heredan el entorno completo del lanzador, incluidas posibles variables con credenciales.
 - **Las lecturas de los agentes pueden exceder el worktree.** La preparación y los tests pueden usar red y acceder a otros recursos; no presupongas aislamiento del entorno ni de credenciales.
-- **En Windows, el implementador Claude no tiene aislamiento del sistema operativo**, solo reglas de permisos.
+- **En Windows, el orquestador solicita reglas de herramientas para Claude.** Esas reglas no acreditan aislamiento del sistema operativo.
 - El implementador puede tocar tests o `CLAUDE.md`/`AGENTS.md`; aunque el packet lo prohíba, su cumplimiento requiere revisión.
 - Una IA puede equivocarse al revisar. Por eso PASS no es "integra".
 
@@ -172,9 +172,9 @@ El packet es lo más importante: **la IA solo puede hacerlo tan bien como esté 
 1. **Tareas pequeñas.** Un packet, un paso. Si el packet crece mucho, divídelo.
 2. **Cruza los motores.** Si Codex implementa, que revise Claude, o al revés. Un modelo comparte puntos ciegos consigo mismo.
 3. **Pocas iteraciones.** Deja `max_iteraciones: 2`. Si a la segunda no está, el packet probablemente está mal planteado.
-4. **Siempre `--dry-run` primero.** Comprueba entradas, referencias, destinos y versiones de CLI sin crear el worktree de ejecución; no es una auditoría de seguridad. Te dice el SHA si pusiste `main`.
+4. **Siempre `--dry-run` primero.** Comprueba entradas, referencias y destinos e invoca las CLI seleccionadas para consultar sus versiones. Usa un entorno de confianza desde este paso. El dry-run no crea el worktree de ejecución ni audita la seguridad. Te dice el SHA si pusiste `main`.
 5. **Aprueba el plan mostrado** y conserva los 64 caracteres de PLAN_SHA256 en el registro externo.
-6. **Elige bien la configuración.** Para tu propio código, la normal del proyecto. Para inspeccionar código ajeno, desactiva preparación y tests. Examina la configuración de agentes, el entorno y los archivos que esa configuración puede invocar.
+6. **Elige bien la configuración.** En la primera ejecución, usa un proyecto desechable de confianza. Usa la configuración normal para código propio de confianza. Para inspeccionar un repositorio externo, establece primero la confianza del baseline, el candidato, la configuración de agentes, los archivos que esta puede invocar, los comandos y el entorno. Desactivar preparación y tests reduce la exposición, pero no establece confianza. No uses el orquestador sobre código potencialmente hostil sin aislamiento externo efectivo ni expongas datos sensibles o credenciales a un entorno no saneado.
 7. **Nunca cambies de rama en tu repositorio principal** para preparar un packet. Para obtener SHA: `git fetch` y `git rev-parse`.
 8. **Lee el informe entero**, también con PASS: los hallazgos MENOR suelen traer las comprobaciones pendientes.
 9. **Limpia** el worktree cuando acabes; guarda la carpeta de resultados como registro.
@@ -185,7 +185,7 @@ El packet es lo más importante: **la IA solo puede hacerlo tan bien como esté 
 
 **Situación:** en un proyecto con CI en GitHub, Dependabot propone una PR para actualizar `actions/setup-node` de 6.4.0 a 7.0.0. ¿Es segura?
 
-**Por qué el orquestador:** queremos registrar la revisión y omitir la preparación y los tests configurados. Los hooks, skills y comandos heredados pueden delegar en archivos modificables por el candidato. Confiar en el baseline resulta insuficiente si esa configuración ejecuta código del candidato. Comprueba esos destinos y el entorno antes de iniciar la revisión. La política general de confianza queda pendiente.
+**Por qué el orquestador:** queremos registrar la revisión y omitir la preparación y los tests configurados. Los hooks, skills y comandos heredados pueden delegar en archivos modificables por el candidato. Confiar en el baseline resulta insuficiente si esa configuración ejecuta código del candidato. Comprueba esos destinos y el entorno antes de iniciar la revisión. Solo inicia este ejemplo si el candidato y su contexto han sido inspeccionados y son de confianza. Si no puedes establecerlo, no ejecutes el orquestador sin aislamiento externo efectivo. La política es procedimental: no acredita que el script imponga aislamiento.
 
 1. Obtener los SHA sin cambiar de rama (`<n>` es el número de la PR):
 
@@ -292,7 +292,7 @@ Hacer que calcularDuracion() lance RangeError cuando la salida es anterior a la 
 - Archivos tocados, comprobaciones hechas, dudas abiertas.
 ```
 
-Se lanza con la configuración normal del proyecto (`orquestador.config.json`, con `npm ci` y los tests). Ejecuta estos comandos solo si has revisado el código, la configuración y el entorno y confías en ellos. Con PASS, el cambio queda sin commit en el worktree; lo revisas y lo integras tú con los comandos de `resultado.md`.
+Se lanza con la configuración normal del proyecto (`orquestador.config.json`, con `npm ci` y los tests). Revisa el código, los comandos, la configuración y el entorno antes del dry-run y sigue el procedimiento de aprobación de la sección 11. Con PASS y política de commits desactivada, el cambio queda sin commit en el worktree. Examina la evidencia antes de decidir si sigues los comandos de `resultado.md`.
 
 ### Ejemplo 3: investigar antes de decidir
 
@@ -321,10 +321,10 @@ El rol de investigación solicita solo lectura y omite ambos comandos aunque se 
 
 1. **Prepara** el packet en `handoffs\<id>\packet.md` dentro del proyecto. Comprueba que `handoffs/` está en `.git\info\exclude`.
 2. **Valida** con `--dry-run`: comprueba que acaba en una línea PLAN_SHA256. Si indica solo diagnóstico, fija los SHA completos y repite el dry-run.
-3. **Aprueba** el contenido del plan y conserva su ID y su PLAN_SHA256 completo.
+3. **Aprueba** el contenido del plan y conserva su ID y su PLAN_SHA256 completo en el registro externo. Ante cambios materiales, vuelve a revisar y aprobar. Usa el valor registrado y evita encadenar la huella recién calculada con el lanzamiento.
 4. **Lanza** con el mismo packet y selección de configuración, sustituyendo `--dry-run` por `--approved-sha256 $PlanAprobado`.
 5. **Lee** `resultado.md` y la respuesta del revisor (`iterN-revisor.md` o `rev-revisor.md`).
-6. **Decide:** integra (PASS), corrige el packet (FAIL) o resuelve lo que motivó la parada (STOP).
+6. **Decide.** Con PASS, revisa el resultado técnico y la evidencia antes de decidir si integras. Con FAIL o STOP, examina el motivo antes de decidir si procede otro intento. TERMINADA indica que concluyó la investigación.
 7. **Si quieres preguntar** a un agente por lo que hizo, `resultado.md` trae el comando para reabrir su sesión. Antes de escribir, pulsa Shift+Tab hasta ver **plan mode**.
 8. **Limpia** el worktree; guarda la carpeta de resultados.
 

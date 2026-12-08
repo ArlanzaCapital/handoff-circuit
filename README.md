@@ -128,7 +128,7 @@ node $O .\handoffs\001\packet.md --config .\orquestador.config.json --dry-run
 
 The dry run checks inputs, commit references, destinations and CLI availability (including version queries) without creating the run worktree or starting implementation/review/investigation tasks. It is not a security audit. It does not prove that the configured commands or agent setup are safe.
 
-Review the plan JSON, commands, permissions, inherited configuration and external documents with authority. Record the ID and the full `PLAN_SHA256` approved by the owner. Keep that value as `$PlanAprobado`. Material changes require a fresh review and approval. Keep secrets out of commands because the preview and evidence include them.
+Review the plan JSON, commands, permissions, inherited configuration and external documents with authority. Record the ID and the full `PLAN_SHA256` approved by the owner. Keep that value as `$PlanAprobado`. Do not feed a freshly calculated digest into execution without human approval. Material changes require a fresh review and approval. Keep secrets out of commands because the preview and evidence include them.
 
 A usable preview ends with a single PLAN_SHA256 line. If it reports diagnostic-only, pin the complete commit SHAs and repeat the dry run. On Windows, review the CLI argument restrictions before reusing an existing configuration. [A3 migration notes](docs/MIGRACION-A3.md).
 
@@ -180,7 +180,7 @@ The review prompt requests a first-line declaration such as `VEREDICTO: PASS`. I
 | --- | --- |
 | `0` | `PASS`, completed investigation (`TERMINADA`), or completed dry run. A diagnostic-only dry run has no approval digest. |
 | `1` | `FAIL` |
-| `2` | `STOP` during validation or the workflow |
+| `2` | `STOP` during validation (including unknown or duplicate options) or the workflow |
 | `3` | Internal or usage error |
 
 </details>
@@ -212,7 +212,7 @@ manifiesto.sha256
 
 `resultado.md` records planned roles, CLI version checks, whether the orchestrator requested a model, initiated launches, confirmed CLI activity and whether the review used different engines. It marks effective models as unverified. On Windows, an initiated launch records the shell that invokes the CLI. The report records early STOPs once the run directory and log exist.
 
-For test output above 20,000 UTF-16 code units, the reviewer prompt keeps the beginning and end and identifies the omitted middle. It gives the full log path and SHA-256 and directs the reviewer to read that log before deciding. The stored test log and its manifest entry contain the full recorded output.
+For test output above 20,000 UTF-16 code units, the reviewer prompt keeps the beginning and end and identifies the omitted middle. It gives the full log path and SHA-256 and directs the reviewer to read that log before deciding. The stored test log and its manifest entry contain the full recorded output. Actual access by Claude Code to a log outside its worktree has not been verified with a real CLI; the prompt tells the reviewer to return a stop verdict if required evidence is inaccessible.
 
 Additional preparation, stderr, investigation and review-mode files may be present. Large diffs are saved but not inserted in full into the reviewer prompt above the configured limit (120,000 characters by default).
 
@@ -231,6 +231,8 @@ The report provides suggested integration commands for an accepted implementatio
 ## Security and known limits
 
 **This is a workflow coordinator, not a sandbox or security boundary.** Use it only with trusted repositories, commands and an environment appropriate for the data exposed to agents and subprocesses.
+
+- For a first run, use a trusted disposable project. For an external repository, inspect and establish trust in both baseline and candidate, agent configuration, referenced code, commands and the environment before the dry run and before authorizing a work session. The dry run invokes the selected CLIs for version diagnostics. Disabling preparation and tests reduces exposure but does not establish trust: inherited hooks and other configuration can still invoke candidate-controlled code. Potentially hostile code without effective external isolation is outside the supported profile; do not expose sensitive data or credentials to an unsanitized execution environment. This policy is procedural, not an enforced sandbox.
 
 - Preparation and configured tests execute locally with the launching user's permissions. The agent subprocesses, preparation and tests inherit the process environment, which may contain credentials. Preparation and tests may read/write beyond the worktree or use the network. Agent-tool restrictions do not constrain these commands.
 - In review, inspect configured tests and any preparation enabled in the packet before authorizing execution. Investigation removes these two command launches. The investigator still uses the CLI's read-only role restrictions. Those restrictions depend on the platform and configuration.
@@ -304,7 +306,8 @@ Run the relevant command from the recorded worktree, using a compatible installe
 - [Windows real-CLI checks](pruebas/PRUEBA-WINDOWS.md) — manual checks, not continuous integration.
 - [Changelog](CHANGELOG.md) — code history; consult the scope of the recorded validations.
 - [Security and reliability roadmap](https://github.com/ArlanzaCapital/handoff-circuit/issues/2).
-- [Open-source launch roadmap](https://github.com/ArlanzaCapital/handoff-circuit/issues/4) — reproducible synthetic demo, easier installation and CI are planned, not advertised as available today.
+- [Simulated harness](pruebas/simulados/README.md) and its [Windows and Linux CI workflow](.github/workflows/simulated-harness.yml).
+- [Open-source launch roadmap](https://github.com/ArlanzaCapital/handoff-circuit/issues/4).
 - [Contributing](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md).
 - [Security policy and private disclosure](SECURITY.md).
 
