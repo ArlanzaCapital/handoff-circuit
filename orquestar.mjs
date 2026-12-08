@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// orquestar.mjs v2 — Orquestador determinista de handoffs (Etapas 1-2)
+// orquestar.mjs — Orquestador determinista de handoffs
 //
 // Lee un execution packet, crea un git worktree aislado y encadena
 // implementador -> tests -> revisor independiente usando Claude Code (claude -p)
@@ -22,7 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '2.2.1';
+const VERSION = '3.0.0';
 const ES_WINDOWS = process.platform === 'win32';
 const DIR_SCRIPT = path.dirname(fileURLToPath(import.meta.url));
 const MOTORES = ['claude', 'codex'];

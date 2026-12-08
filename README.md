@@ -15,7 +15,7 @@ You define the task. The agents do the work. The orchestrator applies explicit r
 
 Formerly **Orquestador Handoffs** (same project and history).
 
-> **Current code: 2.2.1.** The CLI, packet keys and generated reports use Spanish. The orchestrator is under active development; the [security and reliability work](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) is not yet complete.
+> **Release candidate: 3.0.0. Publication pending.** The CLI, packet keys and generated reports use Spanish. The orchestrator is under active development; the [security and reliability work](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) is not yet complete.
 
 ## Why HandoffCircuit?
 
@@ -51,7 +51,7 @@ The diagram simplifies the implementation mode; early stops and errors are omitt
 
 ## Requirements
 
-- Node.js 18 or later (minimum documented for 2.2.1) and Git.
+- Node.js 18 or later and Git for the orchestrator. The [simulated harness](pruebas/simulados/README.md) has a separate minimum of Node.js 18.14.0. Its Windows and Ubuntu CI jobs use Node.js 24.12.0.
 - [Claude Code](https://code.claude.com) and/or [Codex CLI](https://developers.openai.com/codex), authenticated and available on your `PATH`. Cross-review between the two requires both.
 - A trusted Git repository and explicitly reviewed preparation/test commands. Use a disposable project for your first run.
 
@@ -63,15 +63,20 @@ Start with a trusted, disposable checkout. **Do not run preparation, tests or ag
 
 ### 1. Get the script
 
-Clone this repository into a tools directory outside the project you intend to use. Review the revision you install and record its full commit SHA. No `npm install` is required for the orchestrator itself.
+Once 3.0.0 is published, obtain its full commit SHA from the official release in `ArlanzaCapital/handoff-circuit`. If the release names a tag, verify that it resolves to the same commit. Use a tools directory outside the project you intend to use. Review and record the pinned commit. The orchestrator requires no `npm install`.
 
 For example, from your tools directory in PowerShell:
 
 ```powershell
-git clone https://github.com/ArlanzaCapital/handoff-circuit.git
-$O = (Resolve-Path .\handoff-circuit\orquestar.mjs).Path
-$Tools = Split-Path $O
-git -C $Tools rev-parse HEAD
+git clone --no-checkout https://github.com/ArlanzaCapital/handoff-circuit.git
+$Tools = (Resolve-Path .\handoff-circuit).Path
+$ReleaseCommit = '<full commit SHA from the official 3.0.0 release>'
+if ($ReleaseCommit -notmatch '^[0-9a-f]{40}$') { throw 'Set the official commit SHA first.' }
+git -C $Tools checkout --detach $ReleaseCommit
+if ($LASTEXITCODE -ne 0) { throw 'Could not check out the pinned commit.' }
+$InstalledCommit = git -C $Tools rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $InstalledCommit -ine $ReleaseCommit) { throw 'Commit mismatch.' }
+$O = (Resolve-Path (Join-Path $Tools 'orquestar.mjs')).Path
 ```
 
 Keep `orquestar.mjs` and its configuration under your control. Read the supplied `orquestador.config.json`: it contains example npm preparation and test commands, not safe universal defaults for every project.

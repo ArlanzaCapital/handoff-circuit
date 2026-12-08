@@ -15,7 +15,7 @@ Tú defines la tarea. Los agentes trabajan. El orquestador aplica reglas explíc
 
 Anteriormente **Orquestador Handoffs** (mismo proyecto e historial).
 
-> **Código actual: 2.2.1.** La CLI, las claves del packet y los informes generados utilizan el español. El orquestador está en desarrollo activo; la [línea de seguridad y robustez](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) todavía no está concluida.
+> **Candidato a publicación: 3.0.0. Publicación pendiente.** La CLI, las claves del packet y los informes generados utilizan el español. El orquestador está en desarrollo activo; la [línea de seguridad y robustez](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) todavía no está concluida.
 
 ## Por qué HandoffCircuit
 
@@ -51,7 +51,7 @@ El diagrama simplifica el modo implementar; omite paradas anticipadas y errores.
 
 ## Requisitos
 
-- Node.js 18 o posterior (mínimo documentado para 2.2.1) y Git.
+- Node.js 18 o posterior y Git para el orquestador. El [harness simulado](pruebas/simulados/README.md) requiere Node.js 18.14.0 como mínimo. Sus trabajos de CI en Windows y Ubuntu usan Node.js 24.12.0.
 - [Claude Code](https://code.claude.com) y/o [Codex CLI](https://developers.openai.com/codex), con sesión iniciada y disponibles en el `PATH`. La revisión cruzada entre ambos requiere los dos.
 - Un repositorio Git de confianza y comandos de preparación/tests revisados expresamente. Utiliza un proyecto desechable para la primera ejecución.
 
@@ -63,15 +63,20 @@ Empieza en una copia de confianza y desechable. **No ejecutes preparación, test
 
 ### 1. Obtén el script
 
-Clona este repositorio en una carpeta de herramientas externa al proyecto donde quieras usarlo. Revisa la revisión que instalas y anota su SHA completo. El orquestador no necesita `npm install`.
+Cuando se publique 3.0.0, obtén el SHA completo del commit en la publicación oficial de `ArlanzaCapital/handoff-circuit`. Si la publicación indica una etiqueta, verifica que resuelva al mismo commit. Usa una carpeta de herramientas externa al proyecto donde quieras usarlo. Revisa y registra el commit fijado. El orquestador no necesita `npm install`.
 
 Por ejemplo, desde tu carpeta de herramientas en PowerShell:
 
 ```powershell
-git clone https://github.com/ArlanzaCapital/handoff-circuit.git
-$O = (Resolve-Path .\handoff-circuit\orquestar.mjs).Path
-$Tools = Split-Path $O
-git -C $Tools rev-parse HEAD
+git clone --no-checkout https://github.com/ArlanzaCapital/handoff-circuit.git
+$Tools = (Resolve-Path .\handoff-circuit).Path
+$ReleaseCommit = '<SHA completo del commit de la publicación oficial 3.0.0>'
+if ($ReleaseCommit -notmatch '^[0-9a-f]{40}$') { throw 'Indica primero el SHA oficial.' }
+git -C $Tools checkout --detach $ReleaseCommit
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo materializar el commit fijado.' }
+$InstalledCommit = git -C $Tools rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $InstalledCommit -ine $ReleaseCommit) { throw 'El commit no coincide.' }
+$O = (Resolve-Path (Join-Path $Tools 'orquestar.mjs')).Path
 ```
 
 Mantén `orquestar.mjs` y su configuración bajo tu control. Lee el `orquestador.config.json` incluido: contiene comandos npm de ejemplo, no valores universales seguros para cualquier proyecto.

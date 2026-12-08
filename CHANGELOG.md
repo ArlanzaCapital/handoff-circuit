@@ -2,6 +2,15 @@
 
 Las validaciones históricas con agentes simulados fueron comunicadas durante el desarrollo de versiones anteriores. A 7 de diciembre de 2026 no se ha localizado el instrumental ni un expediente reproducible de esas pruebas. Desde la versión 2.0.1 también se realizaron comprobaciones en Windows con Claude Code y Codex CLI reales, con los alcances documentados para cada versión.
 
+## 3.0.0 — candidato, pendiente de publicación
+
+- **A1. Veredictos de revisión.** La primera línea no vacía debe declarar un veredicto válido. Las etiquetas desconocidas y las declaraciones ambiguas detienen el flujo.
+- **A2. Identidad del candidato.** Verificaciones de HEAD, índice y archivos de trabajo en fases pertinentes de preparación, tests y revisión, usando un índice temporal para el cotejo. El informe indica los archivos ignorados observados que quedan sin verificar.
+- **A3. Aprobación del plan.** El dry-run presenta el plan efectivo y emite una única huella completa cuando las referencias Git aplicables están fijadas. La ejecución exige `--approved-sha256` en los tres modos y compara el valor antes de crear recursos de ejecución. El expediente conserva `plan.json` y `aprobacion.json`. El esquema permanece en `handoff-circuit/plan/1`.
+- **A4. Controles preventivos y evidencia.** En revisar, se coteja la configuración de agentes entre commits antes de materializar el candidato. Los tres modos comprueban el worktree nuevo antes del trabajo. El informe distingue recursos previstos y acreditados, actividad de las CLI y modelo solicitado. La salida extensa de tests se conserva íntegra y el prompt remite al log completo con su huella.
+- **Cambios incompatibles y migración.** En revisar, la preparación requiere `preparar_revision: true` y los tests configurados siguen activos. Investigar omite ambos comandos. Adapta los lanzadores al [contrato A3](docs/MIGRACION-A3.md) y consulta la [migración A4](docs/MIGRACION-A4.md). Usa el dry-run previo, revisa el plan y registra externamente el ID y el `PLAN_SHA256` completo aprobado por el propietario. Recupera el valor de ese registro al ejecutar. Cualquier cambio material exige otra aprobación.
+- **Limitaciones vigentes.** El worktree y las reglas de las CLI no constituyen una frontera de seguridad. La configuración heredada puede invocar código incluso sin preparación ni tests. El cumplimiento del alcance y las prohibiciones, la conservación de tests y algunas paradas dependen del juicio de agentes y revisión humana (P4). Los subprocesos heredan el entorno y pueden acceder fuera del worktree (P7). El hash acredita correspondencia del plan. El propietario conserva la aprobación humana y la decisión de integrar. La fase funcional C queda diferida.
+
 ## 2.2.1
 
 Aislamiento de la configuración de los agentes. Motivo: la revisión del 26-10-2026 y las pruebas 12, 13 y 14.
