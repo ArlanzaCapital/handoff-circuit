@@ -7,7 +7,7 @@
 // seguir, reintentar o parar son reglas fijas (tabla veredicto -> acción).
 //
 // Uso:
-//   node orquestar.mjs <ruta/al/packet.md> [--dry-run] [--config ruta.json]
+//   node orquestar.mjs <ruta/al/packet.md> (--dry-run | --approved-sha256 HEX64) [--config ruta.json]
 //
 // Salida: 0 PASS / investigación terminada · 1 FAIL · 2 STOP · 3 error interno o de uso.
 //
@@ -104,11 +104,23 @@ function log(msg) {
 const sha256 = (datos) => crypto.createHash('sha256').update(datos).digest('hex');
 const sha256Archivo = (ruta) => (fs.existsSync(ruta) ? sha256(fs.readFileSync(ruta)) : null);
 
-function fusionar(base, extra) {
+function fusionar(base, extra, avisos, prefijo = '') {
+  if (!extra || typeof extra !== 'object' || Array.isArray(extra)) throw new Stop('Configuración inválida en $: se esperaba un objeto.');
   const r = { ...base };
-  for (const [k, v] of Object.entries(extra || {})) {
+  for (const [k, v] of Object.entries(extra)) {
+    const clave = /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) ? (prefijo ? prefijo + '.' : '') + k
+      : (prefijo || '$') + '[' + JSON.stringify(k) + ']';
+    if (!Object.hasOwn(base, k)) {
+      avisos.push('Clave de configuración desconocida (ignorada): ' + clave);
+      continue;
+    }
+    const plantilla = base[k];
+    const compatible = Array.isArray(plantilla) ? Array.isArray(v) && v.every((item) => typeof item === 'string')
+      : plantilla === null ? v === null || typeof v === 'string'
+      : typeof v === typeof plantilla && v !== null && !Array.isArray(v);
+    if (!compatible) throw new Stop('Configuración inválida en ' + clave + ': tipo incorrecto.');
     r[k] = v && typeof v === 'object' && !Array.isArray(v) && base[k] && typeof base[k] === 'object'
-      ? fusionar(base[k], v)
+      ? fusionar(base[k], v, avisos, clave)
       : v;
   }
   return r;
@@ -124,8 +136,21 @@ function git(cwd, args, { permitirFallo = false, env, binario = false, entrada }
   return { ok: r.status === 0, out: binario ? r.stdout : (r.stdout || '').trimEnd(), err };
 }
 
+// No delegar al shell valores que sufrirían expansión incluso entre comillas.
+function validarArgWindows(valor, clave) {
+  if (ES_WINDOWS && (/["%!\u0000-\u001f\u007f-\u009f]/.test(valor) ||
+      (/[\s&|<>^()*%,=;]/.test(valor) && valor.endsWith('\\')))) {
+    throw new Stop('Argumento de CLI incompatible con cmd.exe en ' + clave + '.');
+  }
+}
+
 function citar(a) {
-  return /[\s"&|<>^()*%!,=;]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a;
+  return a === '' || /[\s"&|<>^()*%!,=;]/.test(a) ? '"' + a + '"' : a;
+}
+
+function visible(texto) {
+  return texto.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g,
+    (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 }
 
 function matar(hijo) {
@@ -147,7 +172,10 @@ function ejecutar({ cmd, args = [], shellLinea = null, cwd, entrada = null, time
     const opciones = { cwd, env: process.env, windowsHide: true, detached: !ES_WINDOWS };
     let hijo;
     if (shellLinea) hijo = spawn(shellLinea, { ...opciones, shell: true });
-    else if (ES_WINDOWS) hijo = spawn([cmd, ...args].map(citar).join(' '), { ...opciones, shell: true });
+    else if (ES_WINDOWS) {
+      for (const arg of args) validarArgWindows(arg, etiqueta);
+      hijo = spawn([cmd, ...args].map(citar).join(' '), { ...opciones, shell: true });
+    }
     else hijo = spawn(cmd, args, opciones);
     hijosActivos.add(hijo);
     if (alLanzar) hijo.once('spawn', alLanzar);
@@ -200,8 +228,8 @@ function parsearPacket(texto) {
     if (i < 1) continue;
     const clave = limpia.slice(0, i).trim();
     const valor = limpia.slice(i + 1).trim();
-    if (clave === 'preparar_revision' && Object.hasOwn(meta, clave)) {
-      throw new Stop('La cabecera repite preparar_revision.');
+    if (['preparar_revision', 'max_iteraciones'].includes(clave) && Object.hasOwn(meta, clave)) {
+      throw new Stop('La cabecera repite ' + clave + '.');
     }
     meta[clave] = clave === 'preparar_revision' ? valor : valor.replace(/^["']|["']$/g, '');
   }
@@ -233,15 +261,41 @@ function cargarConfig(raiz, rutaArg) {
     : [path.join(raiz, 'orquestador.config.json'), path.join(DIR_SCRIPT, 'orquestador.config.json')];
   for (const ruta of candidatas) {
     if (fs.existsSync(ruta)) {
-      try {
-        return { config: fusionar(CONFIG_POR_DEFECTO, JSON.parse(fs.readFileSync(ruta, 'utf8'))), ruta };
-      } catch (e) {
-        throw new Stop(`La configuración ${ruta} no es JSON válido: ${e.message}`);
-      }
+      const bytes = fs.readFileSync(ruta);
+      let datos;
+      try { datos = JSON.parse(bytes.toString('utf8')); }
+      catch { throw new Stop('JSON mal formado en ' + visible(ruta) + '.'); }
+      const procedencia = rutaArg ? 'explícita' : ruta === candidatas[0] ? 'repositorio' : 'script';
+      const avisos = [];
+      return { config: fusionar(CONFIG_POR_DEFECTO, datos, avisos), avisos,
+        fuente: { ruta, procedencia, sha256: sha256(bytes) } };
     }
     if (rutaArg) throw new Stop(`No existe la configuración indicada: ${ruta}`);
   }
-  return { config: CONFIG_POR_DEFECTO, ruta: '(valores por defecto)' };
+  return { config: CONFIG_POR_DEFECTO, avisos: [], fuente: { ruta: null, procedencia: 'por defecto', sha256: null } };
+}
+
+function enteroPositivo(valor, clave) {
+  if (!Number.isSafeInteger(valor) || valor <= 0) throw new Stop(clave + ' exige un entero positivo seguro.');
+  return valor;
+}
+
+function timeoutMs(minutos, clave) {
+  const ms = Math.floor(minutos * 60000);
+  if (!Number.isSafeInteger(ms) || ms < 1 || ms > 2147483647) {
+    throw new Stop(clave + ' exige de 1 a 2147483647 milisegundos enteros.');
+  }
+  return ms;
+}
+
+function validarConfig(config) {
+  enteroPositivo(config.maxIteracionesPorDefecto, 'maxIteracionesPorDefecto');
+  enteroPositivo(config.maxCaracteresDiffEnPrompt, 'maxCaracteresDiffEnPrompt');
+  for (const [k, minutos] of Object.entries(config.timeoutMinutos)) timeoutMs(minutos, 'timeoutMinutos.' + k);
+  for (const motor of MOTORES) validarArgWindows(config[motor].modelo ?? '', motor + '.modelo');
+  for (const [i, herramienta] of config.claude.herramientasExtraImplementador.entries()) {
+    validarArgWindows(herramienta, 'claude.herramientasExtraImplementador[' + i + ']');
+  }
 }
 
 function validar(meta, cuerpo, config) {
@@ -289,12 +343,12 @@ function validar(meta, cuerpo, config) {
 
 // Resuelve una referencia a commit. En ejecución real exige SHA completo (identidad inmutable).
 function resolverCommit(raiz, clave, valor, dryRun, avisos) {
+  const esSha = /^[0-9a-f]{40}$/i.test(valor);
+  if (!esSha && !dryRun) throw new Stop(clave + ' exige un SHA completo en ejecución real.');
   const r = git(raiz, ['rev-parse', '--verify', '--quiet', `${valor}^{commit}`], { permitirFallo: true });
   if (!r.ok) throw new Stop(`${clave} "${valor}" no existe en el repositorio.`);
-  const esSha = /^[0-9a-f]{40}$/i.test(valor);
   if (!esSha) {
     const texto = `${clave} "${valor}" no es un SHA completo; ahora apunta a ${r.out}. Pon ese SHA en el packet.`;
-    if (!dryRun) throw new Stop(`${texto} Las referencias como main, HEAD u origin/main cambian con el tiempo y no se aceptan en ejecución real.`);
     avisos.push(texto);
   } else if (r.out.toLowerCase() !== valor.toLowerCase()) {
     throw new Stop(`${clave} "${valor}" no coincide con el commit resuelto ${r.out}.`);
@@ -411,8 +465,9 @@ ${packet}
 // (y con ellos sus servidores MCP) y, uno a uno, los servidores MCP de config.toml.
 // Si no se puede obtener la lista, se para: mejor no lanzar que lanzar con MCP.
 // Va por ejecutar(): timeout que mata el árbol de procesos y respuesta a Ctrl+C.
+const MCP_BASE = ['-c', 'features.plugins=false', '-c', 'features.apps=false'];
 async function argsCodexSinMcp(cwd) {
-  const base = ['-c', 'features.plugins=false', '-c', 'features.apps=false'];
+  const base = MCP_BASE;
   const r = await ejecutar({
     cmd: 'codex', args: [...base, 'mcp', 'list', '--json'], cwd,
     timeoutMs: TIMEOUT_MCP_LIST_MS, etiqueta: 'codex mcp list',
@@ -506,7 +561,7 @@ Cualquier otro comando será denegado; no intentes rodearlo. Lo que no puedas co
   const registro = { rol, prefijo, motor, id: motor === 'claude' ? sesion.id : null };
   const r = await ejecutar({
     cmd: inv.cmd, args: inv.args, cwd: ctx.dirWt, entrada: prompt,
-    timeoutMs: config.timeoutMinutos[rol] * 60000, etiqueta: rol,
+    timeoutMs: timeoutMs(config.timeoutMinutos[rol], 'timeoutMinutos.' + rol), etiqueta: rol,
     alLanzar: () => ctx.sesiones.push(registro),
   });
   if (motor === 'codex') registro.id = inv.idSesion(r);
@@ -577,7 +632,7 @@ async function ejecutarShell(etiqueta, linea, ctx, config, rutaSalida) {
   ctx.fase = etiqueta;
   const r = await ejecutar({
     shellLinea: linea, cwd: ctx.dirWt,
-    timeoutMs: config.timeoutMinutos[etiqueta] * 60000, etiqueta,
+    timeoutMs: timeoutMs(config.timeoutMinutos[etiqueta], 'timeoutMinutos.' + etiqueta), etiqueta,
   });
   const codigo = r.expirado ? 'TIMEOUT' : r.codigo;
   const texto = `${r.stdout}${r.stderr ? `\n--- stderr ---\n${r.stderr}` : ''}`.trim();
@@ -872,6 +927,23 @@ function escribirResultado(ctx, r) {
     avisoCambios,
     packetIgual ? null : '- **ATENCIÓN:** el packet original cambió durante la ejecución. La copia usada es `packet.md` de esta carpeta.',
     '',
+    '## Correspondencia técnica del plan',
+    '',
+    'Comprobación preventiva conforme. PLAN_SHA256: ' + ctx.aprobacion.recalculada,
+    'Plan verificable en plan.json y comparación de huellas en aprobacion.json.',
+    '',
+    '## Resultado técnico del candidato',
+    '',
+    'Estado del flujo: ' + r.estado + '. ' + r.motivo,
+    '',
+    '## Aprobación humana',
+    '',
+    'La revisión y la autorización del propietario pertenecen al procedimiento externo.',
+    '',
+    '## Límites',
+    '',
+    'La comparación identifica las entradas previstas. Quedan fuera la identidad y voluntad del aprobador, los binarios externos, el modelo efectivo y el entorno. Las versiones CLI se observan durante la ejecución.',
+    '',
     '## Identidad y evidencias',
     '',
     '| Elemento | Valor |',
@@ -1049,15 +1121,49 @@ async function flujoInvestigar(ctx, config, packet) {
 // ───────────────────────── principal ─────────────────────────
 
 function uso() {
-  console.log('Uso: node orquestar.mjs <ruta/al/packet.md> [--dry-run] [--config ruta.json]');
+  console.log('Uso: node orquestar.mjs <ruta/al/packet.md> (--dry-run | --approved-sha256 HEX64) [--config ruta.json]');
+}
+
+function argumentos(argv) {
+  const opciones = new Map();
+  let rutaPacket;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith('-')) {
+      if (rutaPacket) throw new Stop('Solo se admite un packet.');
+      rutaPacket = arg;
+      continue;
+    }
+    if (!['--dry-run', '--config', '--approved-sha256'].includes(arg)) throw new Stop('Opción desconocida: ' + arg);
+    if (opciones.has(arg)) throw new Stop('Opción duplicada: ' + arg);
+    const valor = arg === '--dry-run' ? true : argv[++i];
+    if (!valor || (typeof valor === 'string' && valor.startsWith('--'))) throw new Stop('Falta el valor de ' + arg);
+    opciones.set(arg, valor);
+  }
+  const aprobada = opciones.get('--approved-sha256');
+  const dryRun = opciones.has('--dry-run');
+  if (aprobada !== undefined && (aprobada.length !== 64 || !/^[a-f0-9]+$/i.test(aprobada))) {
+    throw new Stop('--approved-sha256 exige 64 caracteres hexadecimales.');
+  }
+  if (dryRun && aprobada) throw new Stop('--dry-run y --approved-sha256 son incompatibles.');
+  return { dryRun, rutaCfg: opciones.get('--config'), rutaPacket, aprobada };
+}
+
+// JSON UTF-8 compacto + LF. Claves en orden ECMAScript tras ordenar y arrays en orden original.
+function serializarPlan(plan) {
+  function ordenar(v) {
+    if (Array.isArray(v)) return v.map(ordenar);
+    if (v !== null && typeof v === 'object') {
+      return Object.fromEntries(Object.keys(v).sort().map((k) => [k, ordenar(v[k])]));
+    }
+    if (typeof v === 'number' && !Number.isFinite(v)) throw new Stop('Número no finito en el plan.');
+    return v;
+  }
+  return visible(JSON.stringify(ordenar(plan))) + '\n';
 }
 
 async function main() {
-  const argv = process.argv.slice(2);
-  const dryRun = argv.includes('--dry-run');
-  const iCfg = argv.indexOf('--config');
-  const rutaCfg = iCfg >= 0 ? argv[iCfg + 1] : null;
-  const rutaPacket = argv.find((a, i) => !a.startsWith('--') && (iCfg < 0 || i !== iCfg + 1));
+  const { dryRun, rutaCfg, rutaPacket, aprobada } = argumentos(process.argv.slice(2));
   if (!rutaPacket) { uso(); return 3; }
 
   const packetAbs = path.resolve(rutaPacket);
@@ -1065,10 +1171,14 @@ async function main() {
   const bytesPacket = fs.readFileSync(packetAbs);
   const packetSha = sha256(bytesPacket);
   const raiz = path.resolve(git(path.dirname(packetAbs), ['rev-parse', '--show-toplevel']).out);
-  const { config, ruta: rutaConfig } = cargarConfig(raiz, rutaCfg);
+  const { config, fuente, avisos: avisosConfig } = cargarConfig(raiz, rutaCfg);
+  validarConfig(config);
 
   const { meta, cuerpo } = parsearPacket(bytesPacket.toString('utf8'));
   const v = validar(meta, cuerpo, config);
+  const limite = meta.max_iteraciones;
+  if (limite !== undefined && !/^\d+$/.test(limite)) throw new Stop('max_iteraciones exige un entero decimal positivo seguro.');
+  const maxIter = limite === undefined ? config.maxIteracionesPorDefecto : enteroPositivo(Number(limite), 'max_iteraciones');
   const avisos = [];
   const baseline = resolverCommit(raiz, 'baseline', meta.baseline, dryRun, avisos);
   const candidatoRev = v.modo === 'revisar' ? resolverCommit(raiz, 'candidato', meta.candidato, dryRun, avisos) : null;
@@ -1093,7 +1203,7 @@ async function main() {
     dirWt: path.join(carpetaWt, v.id),
     dirRun: path.join(carpetaRuns, v.id),
     rama: v.modo === 'implementar' ? `handoff/${v.id}` : null,
-    maxIter: Math.max(1, parseInt(meta.max_iteraciones || config.maxIteracionesPorDefecto, 10) || 1),
+    maxIter,
     evidencia: {},
     roles: Object.fromEntries(['implementador', 'revisor', 'investigador'].filter((rol) => v[rol]).map((rol) => [rol, v[rol]])),
     modelos: Object.fromEntries(MOTORES.map((motor) => [motor, config[motor]?.modelo])),
@@ -1131,38 +1241,75 @@ async function main() {
   if (config.comandoTests && !prueba) ctx.omisiones.push('Tests omitidos en investigar.');
   const resumenClis = () => [...ctx.versiones].map(([motor, version]) => `${motor}: ${version || (version === null ? '(consulta fallida)' : '(versión no informada)')}`).join(' | ');
 
-  console.log(`\nOrquestador ${VERSION} — handoff ${ctx.id} — modo ${ctx.modo}`);
-  console.log(`  Repositorio : ${raiz}`);
-  console.log(`  Config      : ${rutaConfig}`);
-  console.log(`  Packet      : ${packetAbs}`);
-  console.log(`  PACKET_SHA256 ${packetSha}`);
-  console.log(`  Baseline    : ${baseline}`);
-  if (candidatoRev) console.log(`  Candidato   : ${candidatoRev}`);
-  console.log(`  Worktree    : ${ctx.dirWt}${ctx.rama ? ` (rama ${ctx.rama})` : ' (detached)'}`);
-  console.log(`  Resultados  : ${ctx.dirRun}`);
+  const mostrar = (linea) => console.log(visible(linea));
+  mostrar(`Orquestador ${VERSION} — handoff ${ctx.id} — modo ${ctx.modo}`);
+  mostrar(`  Repositorio : ${raiz}`);
+  mostrar(`  Config      : ${fuente.ruta ?? fuente.procedencia}`);
+  mostrar(`  Packet      : ${packetAbs}`);
+  mostrar(`  PACKET_SHA256 ${packetSha}`);
+  mostrar(`  Baseline    : ${baseline}`);
+  if (candidatoRev) mostrar(`  Candidato   : ${candidatoRev}`);
+  mostrar(`  Worktree    : ${ctx.dirWt}${ctx.rama ? ` (rama ${ctx.rama})` : ' (detached)'}`);
+  mostrar(`  Resultados  : ${ctx.dirRun}`);
   if (ctx.implementador) {
-    console.log(`  Implementador: ${ctx.implementador}   Revisor: ${ctx.revisor}   Máx. iteraciones: ${ctx.maxIter}   commit_policy: ${ctx.commitPolicy}`);
-  } else if (ctx.revisor) console.log(`  Revisor     : ${ctx.revisor}`);
-  else console.log(`  Investigador: ${ctx.investigador}`);
+    mostrar(`  Implementador: ${ctx.implementador}   Revisor: ${ctx.revisor}   Máx. iteraciones: ${ctx.maxIter}   commit_policy: ${ctx.commitPolicy}`);
+  } else if (ctx.revisor) mostrar(`  Revisor     : ${ctx.revisor}`);
+  else mostrar(`  Investigador: ${ctx.investigador}`);
   if (ctx.modo !== 'investigar') {
-    console.log(`  Veredictos  : ${Object.entries(ctx.mapa).map(([k, a]) => `${k}=${a}`).join(', ')}${ctx.personalizado ? ' (del packet)' : ''}`);
+    mostrar(`  Veredictos  : ${Object.entries(ctx.mapa).map(([k, a]) => `${k}=${a}`).join(', ')}${ctx.personalizado ? ' (del packet)' : ''}`);
   }
-  console.log(`  Preparación : ${prepara || '(ninguna)'}   Tests: ${prueba ? config.comandoTests : '(ninguno)'}`);
+  mostrar(`  Preparación : ${prepara || '(ninguna)'}   Tests: ${prueba ? config.comandoTests : '(ninguno)'}`);
   if (ctx.implementador && ctx.implementador === ctx.revisor) {
-    console.log('  Aviso       : implementador y revisor usan el mismo motor (revisión no cruzada).');
+    mostrar('  Aviso       : implementador y revisor usan el mismo motor (revisión no cruzada).');
   }
-  for (const a of avisos) console.log(`  Aviso       : ${a}`);
+  for (const a of [...avisos, ...avisosConfig]) mostrar(`  Aviso       : ${a}`);
+  if (Object.values(ctx.roles).includes('codex')) {
+    validarArgWindows(path.join(ctx.dirRun, 'iter1-implementador.md'), 'destino de respuesta de Codex');
+  }
+  const invocaciones = Object.fromEntries(Object.entries(ctx.roles).map(([rol, motor]) => {
+    const { args } = invocacion(motor, { escritura: rol === 'implementador', rutaSalida: '{archivo de respuesta}',
+      config, sesion: { id: '{uuid}', nombre: '{nombre de sesión}' }, sinMcp: [...MCP_BASE, '{servidores MCP activos deshabilitados}'] });
+    return [rol, { motor, args }];
+  }));
+  const plan = serializarPlan({ esquema: 'handoff-circuit/plan/1', id: ctx.id, modo: ctx.modo,
+    packet: { ruta: packetAbs, sha256: packetSha }, repositorio: fs.realpathSync.native(raiz),
+    baseline, candidato: candidatoRev, configuracion: { fuente, efectiva: config },
+    preparacion: prepara || null, tests: prueba ? config.comandoTests : null, omisiones: ctx.omisiones,
+    invocaciones, commitPolicy: ctx.commitPolicy, mapa: ctx.mapa, maxIteraciones: ctx.maxIter,
+    timeoutsMs: Object.fromEntries(Object.entries(config.timeoutMinutos).map(([k, v]) => [k, timeoutMs(v, 'timeoutMinutos.' + k)])),
+    timeoutMcpMs: TIMEOUT_MCP_LIST_MS, maxCaracteresTests: MAX_CARACTERES_TESTS_EN_PROMPT,
+    worktree: ctx.dirWt, resultados: ctx.dirRun, rama: ctx.rama, plataforma: process.platform,
+    orquestador: { version: VERSION, ruta: fileURLToPath(import.meta.url), sha256: sha256(fs.readFileSync(fileURLToPath(import.meta.url))) } });
+  const recalculada = sha256(plan);
   if (dryRun) {
+    console.log('  Plan previsto (JSON):');
+    process.stdout.write(plan);
+    console.log('  Diagnóstico de versiones CLI (fuera de la huella):');
     consultarVersiones(ctx);
-    console.log(`  CLIs        : ${resumenClis()}`);
-    for (const aviso of ctx.omisiones) console.log(`  Aviso       : ${aviso}`);
-    console.log('\n--dry-run: todo en orden. No se ha creado nada ni se ha llamado a ningún agente.\n');
+    mostrar(`  CLIs        : ${resumenClis()}`);
+    for (const aviso of ctx.omisiones) mostrar(`  Aviso       : ${aviso}`);
+    if (!avisos.length) {
+      console.log('--dry-run: todo en orden. Plan aprobable.');
+      console.log('PLAN_SHA256 ' + recalculada);
+    } else {
+      console.log('--dry-run: solo diagnóstico. Fija los SHA completos y repite el dry-run.');
+    }
     return 0;
   }
 
+  if (!aprobada) throw new Stop('La ejecución requiere --approved-sha256 con la huella completa del plan aprobado. Ejecuta primero el dry-run.');
+  if (aprobada.toLowerCase() !== recalculada) throw new Stop('PLAN_SHA256 no coincide con la huella aprobada. Repite el dry-run y revisa el plan.');
+  ctx.aprobacion = { recibida: aprobada, recalculada, corresponde: true };
   instalarCtrlC();
   ctx.fotoInicial = fotoPrincipal(raiz);
-  fs.mkdirSync(ctx.dirRun, { recursive: true });
+  fs.mkdirSync(carpetaRuns, { recursive: true });
+  try { fs.mkdirSync(ctx.dirRun); }
+  catch (error) {
+    if (error.code === 'EEXIST') throw new Stop('La carpeta de ejecución ya está ocupada: ' + ctx.dirRun);
+    throw error;
+  }
+  fs.writeFileSync(path.join(ctx.dirRun, 'plan.json'), plan);
+  fs.writeFileSync(path.join(ctx.dirRun, 'aprobacion.json'), serializarPlan(ctx.aprobacion));
   fs.writeFileSync(path.join(ctx.dirRun, 'packet.md'), bytesPacket);
   rutaLog = path.join(ctx.dirRun, 'log.md');
   fs.appendFileSync(rutaLog, `## Ejecución ${new Date().toISOString()} — orquestador ${VERSION} — modo ${ctx.modo}\n`);

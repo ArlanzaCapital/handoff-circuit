@@ -22,6 +22,11 @@ try {
   for (const metodo of ['spawn', 'spawnSync']) {
     const original = cp[metodo];
     cp[metodo] = function (comando, args, opciones) {
+      // Doble sin delegación: la puerta de procesos conserva exactamente sus órdenes Git.
+      if (plan.referenciaMutable && plan.dryRun && metodo === 'spawnSync' && comando === 'git' &&
+          mismaRuta(opciones?.cwd, plan.repo) && JSON.stringify(args) === '["rev-parse","--verify","--quiet","HEAD^{commit}"]') {
+        return { status: 0, stdout: plan.commits[0] + '\n', stderr: '' };
+      }
       const traza = { llamada: ++llamada, metodo };
       if (!Array.isArray(args)) {
         opciones = args;

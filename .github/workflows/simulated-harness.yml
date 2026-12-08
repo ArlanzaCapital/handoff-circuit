@@ -106,11 +106,15 @@ jobs:
             });
             const pairs = r.casos.flatMap((c) => c.noMutacion?.estado === 'ACREDITADA' ?
               c.noMutacion.pares.filter((p) => p.fase !== 'registro_candidato' && p.iguales === true) : []);
+            const a3 = Array.isArray(r.aprobacion) ? r.aprobacion : [];
+            const a3Conformes = a3.filter((s) => s.ok === true).length;
             console.log(JSON.stringify({
               resultadoSHA256: crypto.createHash('sha256').update(bytes).digest('hex'),
               salida: status,
               escenarios: { conformes: r.casos.filter((c) => c.ok === true).length, seleccionados: r.seleccion.length },
               controles: { conformes: r.controles.filter((c) => c.ok === true).length, registrados: r.controles.length },
+              a3: { ejecutadas: r.aprobacionEjecutadas ?? a3.length, conformes: a3Conformes,
+                resultado: r.aprobacionCompleta === true && a3.length > 0 && a3Conformes === a3.length ? "conforme" : "incompleto o discrepante" },
               duracionMs: Number.isFinite(r.recursos?.duracionMs) ? Math.round(r.recursos.duracionMs) : null,
               cache: cacheEvidence, paresNoMutacion: pairs.length,
               dryRun: optional(() => {

@@ -259,7 +259,7 @@ export class Campana {
   }
 }
 
-function ejecutarProceso(ruta, plan, env, campana) {
+export function ejecutarProceso(ruta, plan, env, campana, opciones = [], explicita = true) {
   const inicio = process.hrtime.bigint();
   const a = plan.componentes;
   const salida = fs.openSync(path.join(ruta, 'orq-stdout.txt'), 'wx');
@@ -269,12 +269,36 @@ function ejecutarProceso(ruta, plan, env, campana) {
   let hijo;
   try {
     hijo = spawn(a.node.ruta, ['--require', a.precarga.ruta, a.script.ruta, path.join(plan.repo, 'packet.md'),
-      '--config', path.join(plan.repo, 'orquestador.config.json'), ...(plan.dryRun ? ['--dry-run'] : [])], {
+      ...(explicita ? ['--config', path.join(plan.repo, 'orquestador.config.json')] : []), ...opciones], {
       cwd: plan.repo, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', salida, errores],
     });
   } finally { fs.closeSync(salida); fs.closeSync(errores); }
 
   return supervisar(hijo, plan, campana, inicio);
+}
+
+// Conserva cada consulta diagnóstica aparte del recorrido que evalúan A1/A2/A4.
+export async function consultarPlan(ruta, plan, campana, explicita = true) {
+  const dir = fs.mkdtempSync(path.join(ruta, 'consulta-'));
+  const archivo = path.join(dir, 'plan-harness.json');
+  const env = { ...plan.env, ORQ_SIM_PLAN: archivo };
+  const diag = { ...plan, dryRun: true, falloPrevio: null, rechazoFocal: null, log: path.join(dir, LOG_ARRANQUES), env };
+  jsonNuevo(dir, 'plan-harness.json', diag);
+  const proceso = await ejecutarProceso(dir, diag, env, campana, ['--dry-run'], explicita);
+  const stdout = fs.readFileSync(path.join(dir, 'orq-stdout.txt'), 'utf8');
+  if (fs.existsSync(env.ORQ_SIM_LOG)) fs.renameSync(env.ORQ_SIM_LOG, path.join(dir, 'invocaciones.jsonl'));
+  const eventos = leerRegistro(path.join(dir, 'invocaciones.jsonl'));
+  const conciliacion = conciliarLanzamientos(proceso, leerRegistro(diag.log), eventos);
+  if (proceso.codigo !== 0 || proceso.timeout || proceso.error || proceso.senal || campana.interrupcion ||
+      eventos.some((e) => e.kind !== 'version') || conciliacion.errores.length) {
+    throw new ParadaSeguridad('Consulta de plan no acreditada en ' + dir);
+  }
+  const marcas = [...stdout.matchAll(/^PLAN_SHA256 ([a-f0-9]{64})$/gm)];
+  if (marcas.length > 1) throw new ParadaSeguridad('El dry-run mostró varias huellas de aprobación');
+  const huella = marcas[0]?.[1];
+  const bytes = stdout.match(/^\{"baseline":.*\}\n/m)?.[0];
+  if (huella && (!bytes || sha256(Buffer.from(bytes)) !== huella)) throw new ParadaSeguridad('Huella del dry-run no reproducible');
+  return { huella, bytes, stdout };
 }
 
 export function supervisar(hijo, plan, campana, inicio, plazoMs = 120000) {
@@ -524,6 +548,22 @@ function preservar(ruta, caso, dest, proceso, worktree, dryRun = false) {
   }
 }
 
+export function fixtureA3(caso, ruta, componentes) {
+  fs.mkdirSync(ruta);
+  const plan = fabricarPlan(caso, ruta, componentes, null);
+  plan.mutarEntradas = Boolean(caso.mutarEntradas);
+  if (caso.versionA3) plan.versionA3 = caso.versionA3;
+  const archivo = path.join(ruta, 'plan-harness.json');
+  const env = plan.env = entorno(plan, ruta, archivo);
+  const puerta = crearPuerta(plan, (e) => registro(plan.log, { origen: 'harness', ...e }));
+  const { baseline, candidato } = inicializar(caso, ruta, plan, env, puerta);
+  plan.commits = [baseline, candidato];
+  jsonNuevo(ruta, 'plan-harness.json', plan);
+  escribirPacket(caso, plan, baseline, candidato);
+  jsonNuevo(ruta, 'escenario.json', caso.agente);
+  return plan;
+}
+
 export async function ejecutarCaso(caso, exp, componentes, campana) {
   const ruta = path.join(exp.bruto, caso.id);
   fs.mkdirSync(ruta);
@@ -545,7 +585,22 @@ export async function ejecutarCaso(caso, exp, componentes, campana) {
     campana.vigente();
     puerta.preflight(plan.repo, env);
     const antes = plan.dryRun || caso.rechazoCabecera ? fotoDryRun(ruta, plan) : null;
-    proceso = await ejecutarProceso(ruta, plan, env, campana);
+    let consulta;
+    let opciones = plan.dryRun ? ['--dry-run'] : ['--approved-sha256', '0'.repeat(64)];
+    if (!plan.dryRun && !caso.rechazoCabecera) {
+      consulta = await consultarPlan(ruta, plan, campana);
+      if (!consulta.huella) throw new ParadaSeguridad('El dry-run no produjo PLAN_SHA256');
+      opciones = ['--approved-sha256', consulta.huella];
+    }
+    proceso = await ejecutarProceso(ruta, plan, env, campana, opciones);
+    if (consulta && !plan.rechazoFocal) {
+      const evidencia = fs.readFileSync(path.join(plan.dirRun, 'plan.json'), 'utf8');
+      const registro = JSON.parse(fs.readFileSync(path.join(plan.dirRun, 'aprobacion.json'), 'utf8'));
+      if (evidencia !== consulta.bytes || registro.recibida !== consulta.huella ||
+          registro.recalculada !== sha256(Buffer.from(evidencia)) || registro.corresponde !== true) {
+        throw new ParadaSeguridad('El expediente difiere del plan simulado aprobado');
+      }
+    }
     if (caso.rechazoCabecera) {
       const despues = fotoDryRun(ruta, plan);
       const invocaciones = fs.existsSync(env.ORQ_SIM_LOG) ? leerRegistro(env.ORQ_SIM_LOG) : [];
