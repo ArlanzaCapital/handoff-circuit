@@ -1,0 +1,77 @@
+# HandoffCircuit demo (simulated)
+
+```sh
+node demo/run.mjs
+```
+
+A guided tour of the whole HandoffCircuit workflow in about a minute, with **no Claude or ChatGPT account and no AI credits**; the demo's own scripts make no network requests. Requirements: Node.js 18+ and Git. No `npm install`.
+
+![HandoffCircuit demo, simulated: condensed rendering of a captured run](demo.gif)
+
+*The GIF is a condensed terminal-style rendering of one captured run of the demo, not a live recording. The capture script supplied the approval digest at step 6; in the real demo you paste it yourself.*
+
+[Español](README.es.md)
+
+## It is simulated
+
+- The two "agents" are the script [`fake-agent.mjs`](fake-agent.mjs), launched as `claude` and `codex`. No model is called. Every answer says `[SIMULATED]`, and the reviewer's verdict is scripted: nobody reads the diff.
+- The orchestrator is the real `orquestar.mjs` from this checkout, unmodified.
+- Everything happens in a temporary Git repository. Your own repositories, configuration and credentials are not used. Child processes get an allowlisted environment (no tokens) and a minimal `PATH`.
+- Before the engine runs, the demo checks that `claude` and `codex` resolve **only** to the simulators in the sandbox, that their bytes match `fake-agent.mjs`, and that both report `SIMULATED-DEMO` as their version. If anything else could be started, it stops. This is a check made before the run, not an operating-system sandbox: nothing blocks network or file access at that level.
+
+## What you will see
+
+| Step | What happens |
+|---|---|
+| 1 | The demo says it is simulated and shows the engine's SHA-256 |
+| 2 | A tiny problem: `format(minutes)` must return `H:MM` (450 → `7:30`, 5 → `0:05`) |
+| 3 | The packet: objective, scope, acceptance criteria, stop conditions |
+| 4 | Dry run: plan summary and the full `PLAN_SHA256` |
+| 5 | A wrong digest is refused: STOP, nothing created |
+| 6 | **You** enter the full digest. The demo never does it for you, and it counts as approval only if the orchestrator accepts it as equal to the plan's digest |
+| 7–8 | Attempt 1 has a bug. The orchestrator runs the tests, they fail, and **no review is requested** |
+| 9–10 | Attempt 2 fixes it and the tests pass |
+| 11 | The (scripted) review answers `VEREDICTO: PASS` |
+| 12 | Evidence: results folder, re-checked SHA-256 manifest, diff, untouched checkout, and the demo's own checks |
+
+`PASS` means the flow ended with approval under its rules. **It is not permission to integrate.** A person reads the diff, tests and review and decides whether to commit and merge. Nothing is integrated in the demo.
+
+Options: `--slow` (pauses, for recording), `--show-plan` (print the full plan JSON), `--cleanup` (delete the sandbox at the end, and only the folder this run created, also when the run fails). Without `--cleanup` the sandbox folder is kept and its location is printed, so you can read `resultado.md` and `log.md`; delete it yourself afterwards.
+
+### Engine verdict versus the demo's checks
+
+The orchestrator's `PASS` is its own verdict. After it, step 12 runs separate checks made by the demo script: the manifest matches every file, no review followed the failed tests, the iteration-2 review exists, the tests failed then passed, only the expected simulated calls happened, the sandbox checkout is unchanged, the candidate changes only `src/duration.js`, nothing unexpected was created, and the engine file is unchanged. If any check fails, the demo prints which one and ends with exit code 4, even though the orchestrator said PASS.
+
+Exit codes: `0` everything held · `1` no approval given · `2` the orchestrator refused the digest · `3` setup, orchestrator or unexpected failure · `4` the orchestrator said PASS but the demo's checks failed.
+
+The approval record (`approval-record.txt` in the sandbox) says `APPROVED` only when there is positive evidence that the orchestrator accepted the digest (its own `aprobacion.json`, which it writes only after the digest matched). An empty, malformed or wrong entry is `NOT APPROVED`. If the orchestrator cannot be started, exceeds its time limit or fails before accepting, the record says `ACCEPTANCE NOT ESTABLISHED` and the demo exits with code 3.
+
+The orchestrator and everything it starts run as one process tree (a process group on Linux/macOS, `taskkill /T` on Windows). On a timeout or Ctrl+C the demo ends the tree before `--cleanup` deletes anything. On Linux/macOS it signals the whole process group and confirms the group is gone. On Windows, `taskkill /T` requests termination of the tree, but the demo then only verifies that the main process is gone: that does not individually prove that every descendant ended. If the end cannot be confirmed, nothing is deleted and the folder is reported.
+
+## What it does not show
+
+- **Real models.** No real review happened. The verdict is scripted.
+- **Session identifiers.** `resultado.md` lists `claude --resume <id>` commands. Those ids are generated by the orchestrator; no real session exists.
+- **Real CLI compatibility.** Running this demo does not validate Claude Code or Codex CLI. The report even calls the review "cruzada" (cross-engine), because the orchestrator cannot tell the CLIs are fake.
+- **Identical hashes.** The behavior is deterministic: same steps, same decisions. The `PLAN_SHA256`, timestamps, session ids and manifest differ on every run, because they include paths and times. Only the baseline commit is built from a fixed identity and date.
+- **A security boundary.** The pre-run check of the CLI names and the worktree are not an operating-system sandbox. The demo does not claim to block network access or file access.
+
+The output is Spanish where the orchestrator generates it (`modo`, `implementador`, `Tests fallidos`, `resultado.md`…). The demo adds English explanations around it.
+
+## Test
+
+```sh
+node demo/test.mjs
+```
+
+Runs the demo end to end several times in temporary folders whose names contain spaces: a full run, a copy of the checkout in a folder with spaces, empty, malformed and wrong approvals, runs with deliberately damaged evidence (each must end with exit code 4), preparation failures with and without `--cleanup`, orchestrator start/timeout/early failures (approval must not be recorded), and descendant processes that must not outlive a timeout. It also checks that a decoy "real" `claude`/`codex` placed on `PATH` was not started in any run and that `orquestar.mjs` still has the accredited SHA-256. Every child process has a time limit. **The test injects the digest into the approval prompt so it can run unattended. That is not human approval**, and the interactive demo never does it. Change the pinned engine digest in `test.mjs` only when the engine itself changes on purpose.
+
+### Where it has been validated
+
+- **Windows:** `node demo/test.mjs` passes 69/69, and the project owner ran `node demo/run.mjs` interactively, pasting the full digest, ending in PASS with all demo checks passed.
+- **Ubuntu 26.04 LTS under WSL2:** `node demo/test.mjs` passes 70/70 (one check applies only to POSIX), and a negative check on a disposable copy (the process-group termination replaced by a direct-child kill) makes the descendant-process tests fail, as it must.
+- **Node.js:** the declared requirement is 18+, but every run above used Node.js 24.12.0. No run with Node.js 18 has been done.
+- **macOS:** not tested.
+- **Real CLIs:** not exercised by this demo. Full operational validation with Claude Code and Codex CLI is still pending.
+
+To check another machine yourself: `node demo/test.mjs` and `node demo/run.mjs` from the repository root (Node.js 18+, Git; both should end with exit code 0).
