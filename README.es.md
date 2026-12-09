@@ -15,7 +15,7 @@ Tú defines la tarea. Los agentes trabajan. El orquestador aplica reglas explíc
 
 Anteriormente **Orquestador Handoffs** (mismo proyecto e historial).
 
-> **Candidato a publicación: 3.0.0. Publicación pendiente: todavía no existe ninguna publicación oficial.** La CLI, las claves del packet y los informes generados utilizan el español. El endurecimiento SEC-ORQ-01 está cerrado para esta versión, lo que no significa que el producto carezca de riesgos o límites: lee [Seguridad y limitaciones conocidas](#seguridad-y-limitaciones-conocidas). La [hoja de ruta](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) recoge lo que queda.
+> **Versión 3.0.0. Consulta las [publicaciones oficiales](https://github.com/ArlanzaCapital/handoff-circuit/releases).** La CLI, las claves del packet y los informes generados utilizan el español. El endurecimiento SEC-ORQ-01 está cerrado para esta versión, lo que no significa que el producto carezca de riesgos o límites: lee [Seguridad y limitaciones conocidas](#seguridad-y-limitaciones-conocidas). La [hoja de ruta](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) recoge lo que queda.
 
 ## Por qué HandoffCircuit
 
@@ -90,7 +90,7 @@ Empieza en una copia de confianza y desechable. **No ejecutes preparación, test
 
 ### 1. Obtén el script
 
-Cuando se publique 3.0.0, obtén el SHA completo del commit en la publicación oficial de `ArlanzaCapital/handoff-circuit`. Si la publicación indica una etiqueta, verifica que resuelva al mismo commit. **Todavía no existe ninguna publicación.** Para evaluar el candidato antes, clona el repositorio oficial, inspecciona el commit que vayas a usar y emplea su SHA completo de 40 caracteres (`git rev-parse HEAD`) como `$ReleaseCommit` en el ejemplo. Fija el commit de la publicación oficial cuando exista. Usa una carpeta de herramientas externa al proyecto donde quieras usarlo. Revisa y registra el commit fijado. El orquestador no necesita `npm install`.
+Obtén el SHA completo del commit en la [publicación oficial 3.0.0](https://github.com/ArlanzaCapital/handoff-circuit/releases/tag/v3.0.0). Antes de instalar, verifica que la etiqueta resuelva a ese commit. Si evalúas una copia aún no publicada, inspecciona y fija su SHA completo de 40 caracteres (`git rev-parse HEAD`). Usa una carpeta de herramientas externa al proyecto donde quieras usarlo. Revisa y registra el commit fijado. El orquestador no necesita `npm install`.
 
 Por ejemplo, desde tu carpeta de herramientas en PowerShell:
 
