@@ -11,19 +11,24 @@ Tú defines la tarea. Los agentes trabajan. El orquestador aplica reglas explíc
 
 [![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-334155)](LICENSE) [![Node.js](https://img.shields.io/badge/Node.js-18%2B-334155)](#requisitos) [![Dependencias de ejecución](https://img.shields.io/badge/dependencias_de_ejecucion-0-334155)](#por-qué-handoffcircuit)
 
-[English](README.md) · **Español** · [Inicio rápido](#inicio-rápido) · [Limitaciones](#seguridad-y-limitaciones-conocidas)
+[English](README.md) · **Español** · [Prueba la demo](#prueba-la-demo-sin-cuentas-ni-créditos-de-ia) · [Inicio rápido](#inicio-rápido) · [Limitaciones](#seguridad-y-limitaciones-conocidas)
 
 Anteriormente **Orquestador Handoffs** (mismo proyecto e historial).
 
-> **Candidato a publicación: 3.0.0. Publicación pendiente.** La CLI, las claves del packet y los informes generados utilizan el español. El orquestador está en desarrollo activo; la [línea de seguridad y robustez](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) todavía no está concluida.
+> **Candidato a publicación: 3.0.0. Publicación pendiente: todavía no existe ninguna publicación oficial.** La CLI, las claves del packet y los informes generados utilizan el español. El endurecimiento SEC-ORQ-01 está cerrado para esta versión, lo que no significa que el producto carezca de riesgos o límites: lee [Seguridad y limitaciones conocidas](#seguridad-y-limitaciones-conocidas). La [hoja de ruta](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) recoge lo que queda.
 
 ## Por qué HandoffCircuit
 
+Tres pilares:
+
+- **Control humano:** nada real se ejecuta hasta que el propietario aprueba el plan exacto mediante su `PLAN_SHA256` completo; una huella incorrecta se rechaza antes de crear ningún recurso. `PASS` no es integración: el orquestador nunca hace merge ni push, y una persona lee el diff, los tests y la revisión.
+- **Revisión cruzada entre agentes:** implementación y revisión son roles separados. Claude Code puede implementar y Codex revisar, o al revés, y el revisor es de solo lectura. Una revisión separada no demuestra por sí sola la corrección.
+- **Trazabilidad mediante evidencias verificables:** se conservan el packet, el plan, los diffs, la salida de las pruebas configuradas, las respuestas de los agentes y los manifiestos SHA-256, para que una persona pueda comprobar lo ocurrido. Las huellas acreditan integridad, no autenticidad.
+
+Además:
+
 - **Flujo determinista:** reglas explícitas deciden cuándo continuar, reintentar o parar. Las respuestas de los modelos no son necesariamente deterministas.
-- **Revisión cruzada:** Claude Code puede implementar y Codex revisar, o al revés. Una revisión separada no demuestra por sí sola la corrección.
-- **Evidencias:** conserva el packet, diffs, salida de las pruebas configuradas, respuestas de los agentes y manifiestos SHA-256.
 - **Sin dependencias externas de ejecución:** un único script de Node.js que utiliza Git y las CLI instaladas.
-- **Integración bajo control humano:** el orquestador no hace merge ni push automáticos.
 
 ## Cómo funciona
 
@@ -49,13 +54,35 @@ El diagrama simplifica el modo implementar; omite paradas anticipadas y errores.
 | `revisar` | Revisar un commit candidato frente a un baseline, sin bucle de implementación. Ejecuta los tests configurados. La preparación requiere `preparar_revision: true`. |
 | `investigar` | Pedir a un agente de solo lectura que investigue un baseline y emita un informe. El orquestador omite la preparación y los tests. |
 
+## Prueba la demo (sin cuentas ni créditos de IA)
+
+La forma más sencilla de entender el producto: sin cuenta de Claude ni de ChatGPT y sin créditos de IA.
+
+```sh
+git clone https://github.com/ArlanzaCapital/handoff-circuit.git
+cd handoff-circuit
+node demo/run.mjs
+```
+
+![Demo de HandoffCircuit, simulada: reproducción condensada de una ejecución capturada](demo/demo.gif)
+
+Una ejecución guiada y **simulada**: un repositorio desechable, scripts falsos de `claude` y `codex` y el orquestador real. Muestra el packet, el dry-run y su `PLAN_SHA256`, el rechazo de una huella incorrecta, tu aprobación explícita, un primer intento con tests fallidos (sin revisión), un segundo intento corregido, la revisión y las evidencias. Solo necesita Node.js 18+ y Git, no usa modelos ni cuentas, sus propios scripts no hacen peticiones de red y no modifica tus repositorios. No valida el comportamiento de Claude Code ni de Codex CLI reales. [Detalles](demo/README.es.md) · `node demo/test.mjs` ejecuta su comprobación automática.
+
+## Estado de la validación
+
+| Nivel | Estado |
+| --- | --- |
+| Validación determinista y CI | Acreditadas: el [harness simulado](pruebas/simulados/README.md), sin credenciales, se ejecuta en CI en Windows y Ubuntu. |
+| Demo simulada | Validada en Windows y en Ubuntu 26.04 LTS (WSL2), con Node.js 24.12.0. macOS no probado. Consulta [demo/README.es.md](demo/README.es.md). |
+| Validación operativa integral con las CLI reales de Claude Code y Codex | Todavía pendiente. |
+
 ## Requisitos
 
 - Node.js 18 o posterior y Git para el orquestador. El [harness simulado](pruebas/simulados/README.md) requiere Node.js 18.14.0 como mínimo. Sus trabajos de CI en Windows y Ubuntu usan Node.js 24.12.0.
 - [Claude Code](https://code.claude.com) y/o [Codex CLI](https://developers.openai.com/codex), con sesión iniciada y disponibles en el `PATH`. La revisión cruzada entre ambos requiere los dos.
 - Un repositorio Git de confianza y comandos de preparación/tests revisados expresamente. Utiliza un proyecto desechable para la primera ejecución.
 
-Las comprobaciones históricas con CLI reales se realizaron en Windows con PowerShell, Claude Code 2.1.296 y Codex CLI 0.159.1. No se garantiza la compatibilidad con otras versiones, configuraciones o sistemas operativos. macOS y Linux son plataformas previstas, no una certificación completa vigente con CLI reales. Las llamadas a agentes consumen tu propio cupo del proveedor; el proyecto no proporciona acceso gratuito a los modelos.
+Las comprobaciones históricas con CLI reales se realizaron en Windows con PowerShell, Claude Code 2.1.296 y Codex CLI 0.159.1. No se garantiza la compatibilidad con otras versiones, configuraciones o sistemas operativos. macOS y Linux son plataformas previstas para las CLI reales, no una certificación completa vigente con CLI reales (la demo simulada y el harness sí se ejecutan en Ubuntu). Las llamadas a agentes consumen tu propio cupo del proveedor; el proyecto no proporciona acceso gratuito a los modelos.
 
 ## Inicio rápido
 
@@ -63,7 +90,7 @@ Empieza en una copia de confianza y desechable. **No ejecutes preparación, test
 
 ### 1. Obtén el script
 
-Cuando se publique 3.0.0, obtén el SHA completo del commit en la publicación oficial de `ArlanzaCapital/handoff-circuit`. Si la publicación indica una etiqueta, verifica que resuelva al mismo commit. Usa una carpeta de herramientas externa al proyecto donde quieras usarlo. Revisa y registra el commit fijado. El orquestador no necesita `npm install`.
+Cuando se publique 3.0.0, obtén el SHA completo del commit en la publicación oficial de `ArlanzaCapital/handoff-circuit`. Si la publicación indica una etiqueta, verifica que resuelva al mismo commit. **Todavía no existe ninguna publicación.** Para evaluar el candidato antes, clona el repositorio oficial, inspecciona el commit que vayas a usar y emplea su SHA completo de 40 caracteres (`git rev-parse HEAD`) como `$ReleaseCommit` en el ejemplo. Fija el commit de la publicación oficial cuando exista. Usa una carpeta de herramientas externa al proyecto donde quieras usarlo. Revisa y registra el commit fijado. El orquestador no necesita `npm install`.
 
 Por ejemplo, desde tu carpeta de herramientas en PowerShell:
 

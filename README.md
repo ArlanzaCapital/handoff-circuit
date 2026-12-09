@@ -11,19 +11,24 @@ You define the task. The agents do the work. The orchestrator applies explicit r
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-334155)](LICENSE) [![Node.js](https://img.shields.io/badge/Node.js-18%2B-334155)](#requirements) [![Runtime dependencies](https://img.shields.io/badge/runtime_dependencies-0-334155)](#why-handoffcircuit)
 
-**English** · [Español](README.es.md) · [Quick start](#quick-start) · [Limits](#security-and-known-limits)
+**English** · [Español](README.es.md) · [Try the demo](#try-the-demo-no-accounts-no-ai-credits) · [Quick start](#quick-start) · [Limits](#security-and-known-limits)
 
 Formerly **Orquestador Handoffs** (same project and history).
 
-> **Release candidate: 3.0.0. Publication pending.** The CLI, packet keys and generated reports use Spanish. The orchestrator is under active development; the [security and reliability work](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) is not yet complete.
+> **Release candidate: 3.0.0. Publication pending: no official release exists yet.** The CLI, packet keys and generated reports use Spanish. The SEC-ORQ-01 hardening is closed for this release, which does not mean the product has no risks or limits: read [Security and known limits](#security-and-known-limits). The [roadmap](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) tracks what remains.
 
 ## Why HandoffCircuit?
 
+Three pillars:
+
+- **Human control:** nothing real runs until the owner approves the exact plan by its full `PLAN_SHA256`; a wrong digest is refused before any resource is created. `PASS` is not integration: the orchestrator never merges or pushes, and a person reads the diff, the tests and the review.
+- **Cross-review between agents:** implementation and review are separate roles. Claude Code can implement and Codex can review, or vice versa, and the reviewer is read-only. A separate review is not proof of correctness.
+- **Traceability through verifiable evidence:** the packet, plan, diffs, configured test output, agent responses and SHA-256 manifests are kept, so a person can check what happened. Hashes show integrity, not authenticity.
+
+Also:
+
 - **Deterministic workflow:** explicit rules govern when to continue, retry or stop. Model outputs themselves are not deterministic.
-- **Cross-review:** Claude Code can implement and Codex can review, or vice versa. A separate review is not proof of correctness.
-- **Evidence-first:** keep the packet, diffs, configured test output, agent responses and SHA-256 manifests.
 - **Zero external runtime dependencies:** a single Node.js script, using Git and your installed agent CLIs.
-- **Human-controlled integration:** the orchestrator does not automatically merge or push changes.
 
 ## How it works
 
@@ -49,13 +54,35 @@ The diagram simplifies the implementation mode; early stops and errors are omitt
 | `revisar` | Review a specified candidate commit against a baseline, without an implementation loop. Configured tests run. Preparation requires `preparar_revision: true`. |
 | `investigar` | Ask a read-only agent to investigate a baseline and produce a report. The orchestrator skips preparation and tests. |
 
+## Try the demo (no accounts, no AI credits)
+
+The simplest way to understand the product: no Claude or ChatGPT account and no AI credits.
+
+```sh
+git clone https://github.com/ArlanzaCapital/handoff-circuit.git
+cd handoff-circuit
+node demo/run.mjs
+```
+
+![HandoffCircuit demo, simulated: condensed rendering of a captured run](demo/demo.gif)
+
+A guided, **simulated** run: a throw-away repository, fake `claude` and `codex` scripts, and the real orchestrator. It shows the packet, the dry run and its `PLAN_SHA256`, a rejected wrong digest, your explicit approval, a failing first attempt (no review), a fixed second attempt, the review and the evidence. It needs only Node.js 18+ and Git, uses no models or accounts, its own scripts make no network requests, and it does not modify your own repositories. It does not validate real Claude Code or Codex CLI behavior. [Details](demo/README.md) · `node demo/test.mjs` runs its automated check.
+
+## Validation status
+
+| Level | Status |
+| --- | --- |
+| Deterministic validation and CI | Accredited: the credential-free [simulated harness](pruebas/simulados/README.md) runs in CI on Windows and Ubuntu. |
+| Simulated demo | Validated on Windows and on Ubuntu 26.04 LTS (WSL2), with Node.js 24.12.0. macOS not tested. See [demo/README.md](demo/README.md). |
+| Full operational validation with the real Claude Code and Codex CLIs | Still pending. |
+
 ## Requirements
 
 - Node.js 18 or later and Git for the orchestrator. The [simulated harness](pruebas/simulados/README.md) has a separate minimum of Node.js 18.14.0. Its Windows and Ubuntu CI jobs use Node.js 24.12.0.
 - [Claude Code](https://code.claude.com) and/or [Codex CLI](https://developers.openai.com/codex), authenticated and available on your `PATH`. Cross-review between the two requires both.
 - A trusted Git repository and explicitly reviewed preparation/test commands. Use a disposable project for your first run.
 
-Historical real-CLI checks were performed on Windows with PowerShell, Claude Code 2.1.296 and Codex CLI 0.159.1. Compatibility with other versions, configurations and operating systems is not guaranteed. macOS and Linux are intended targets, not a current full real-CLI compatibility certification. Agent calls consume your own provider usage allowance; this project does not include free model access.
+Historical real-CLI checks were performed on Windows with PowerShell, Claude Code 2.1.296 and Codex CLI 0.159.1. Compatibility with other versions, configurations and operating systems is not guaranteed. macOS and Linux are intended targets for the real CLIs, not a current full real-CLI compatibility certification (the simulated demo and harness do run on Ubuntu). Agent calls consume your own provider usage allowance; this project does not include free model access.
 
 ## Quick start
 
@@ -63,7 +90,7 @@ Start with a trusted, disposable checkout. **Do not run preparation, tests or ag
 
 ### 1. Get the script
 
-Once 3.0.0 is published, obtain its full commit SHA from the official release in `ArlanzaCapital/handoff-circuit`. If the release names a tag, verify that it resolves to the same commit. Use a tools directory outside the project you intend to use. Review and record the pinned commit. The orchestrator requires no `npm install`.
+Once 3.0.0 is published, obtain its full commit SHA from the official release in `ArlanzaCapital/handoff-circuit`. If the release names a tag, verify that it resolves to the same commit. **No release exists yet.** To evaluate the release candidate before then, clone the official repository, inspect the commit you intend to use, and use its full 40-character SHA (`git rev-parse HEAD`) as `$ReleaseCommit` below. Pin the official release commit instead once it is published. Use a tools directory outside the project you intend to use. Review and record the pinned commit. The orchestrator requires no `npm install`.
 
 For example, from your tools directory in PowerShell:
 
