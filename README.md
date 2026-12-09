@@ -15,7 +15,7 @@ You define the task. The agents do the work. The orchestrator applies explicit r
 
 Formerly **Orquestador Handoffs** (same project and history).
 
-> **Release candidate: 3.0.0. Publication pending: no official release exists yet.** The CLI, packet keys and generated reports use Spanish. The SEC-ORQ-01 hardening is closed for this release, which does not mean the product has no risks or limits: read [Security and known limits](#security-and-known-limits). The [roadmap](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) tracks what remains.
+> **Version 3.0.0. See [official releases](https://github.com/ArlanzaCapital/handoff-circuit/releases).** The CLI, packet keys and generated reports use Spanish. The SEC-ORQ-01 hardening is closed for this release, which does not mean the product has no risks or limits: read [Security and known limits](#security-and-known-limits). The [roadmap](https://github.com/ArlanzaCapital/handoff-circuit/issues/2) tracks what remains.
 
 ## Why HandoffCircuit?
 
@@ -90,7 +90,7 @@ Start with a trusted, disposable checkout. **Do not run preparation, tests or ag
 
 ### 1. Get the script
 
-Once 3.0.0 is published, obtain its full commit SHA from the official release in `ArlanzaCapital/handoff-circuit`. If the release names a tag, verify that it resolves to the same commit. **No release exists yet.** To evaluate the release candidate before then, clone the official repository, inspect the commit you intend to use, and use its full 40-character SHA (`git rev-parse HEAD`) as `$ReleaseCommit` below. Pin the official release commit instead once it is published. Use a tools directory outside the project you intend to use. Review and record the pinned commit. The orchestrator requires no `npm install`.
+Obtain the full commit SHA from the [official 3.0.0 release](https://github.com/ArlanzaCapital/handoff-circuit/releases/tag/v3.0.0). Verify that the tag resolves to that commit before installing. If evaluating an unreleased checkout instead, inspect and pin its full 40-character SHA (`git rev-parse HEAD`). Use a tools directory outside the project you intend to use. Review and record the pinned commit. The orchestrator requires no `npm install`.
 
 For example, from your tools directory in PowerShell:
 
