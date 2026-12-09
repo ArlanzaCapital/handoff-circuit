@@ -2,7 +2,9 @@
 
 Las validaciones históricas con agentes simulados fueron comunicadas durante el desarrollo de versiones anteriores. A 7 de diciembre de 2026 no se ha localizado el instrumental ni un expediente reproducible de esas pruebas. Desde la versión 2.0.1 también se realizaron comprobaciones en Windows con Claude Code y Codex CLI reales, con los alcances documentados para cada versión.
 
-## 3.0.0 — candidato, pendiente de publicación
+## 3.0.0 — 9 de diciembre de 2026
+
+[Primera release oficial](https://github.com/ArlanzaCapital/handoff-circuit/releases/tag/v3.0.0), commit `267083906e4e0a3d6160dae3fcde8584965920ff`. CI simulada conforme en Windows y Ubuntu y demo pública sin credenciales ni llamadas a modelos. La validación integral de CLI reales sigue pendiente: los ensayos Windows nativo/Codex terminaron en STOP; en WSL2 se acreditó el aislamiento determinista de Codex, no el aislamiento efectivo de Claude ni los cruces reales. Véase el [plan de validación pendiente](docs/VALIDACION-3.0.0.md).
 
 - **A1. Veredictos de revisión.** La primera línea no vacía debe declarar un veredicto válido. Las etiquetas desconocidas y las declaraciones ambiguas detienen el flujo.
 - **A2. Identidad del candidato.** Verificaciones de HEAD, índice y archivos de trabajo en fases pertinentes de preparación, tests y revisión, usando un índice temporal para el cotejo. El informe indica los archivos ignorados observados que quedan sin verificar.

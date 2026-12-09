@@ -1,6 +1,6 @@
 # Guía de HandoffCircuit
 
-Esta guía corresponde al candidato 3.0.0, pendiente de publicación. Para fijar la revisión oficial cuando se publique, sigue la [instalación del README](../README.es.md#1-obtén-el-script). Consulta el [historial de versiones](../CHANGELOG.md) y las notas de migración de [A3](MIGRACION-A3.md) y [A4](MIGRACION-A4.md). · Repositorio: [ArlanzaCapital/handoff-circuit](https://github.com/ArlanzaCapital/handoff-circuit)
+Esta guía corresponde a la versión 3.0.0, publicada el 9 de diciembre de 2026 con limitaciones operativas explícitas. Para fijar la revisión oficial, sigue la [instalación del README](../README.es.md#1-obtén-el-script). Consulta el [historial de versiones](../CHANGELOG.md) y las notas de migración de [A3](MIGRACION-A3.md) y [A4](MIGRACION-A4.md). · Repositorio: [ArlanzaCapital/handoff-circuit](https://github.com/ArlanzaCapital/handoff-circuit)
 
 Esta guía explica, en lenguaje sencillo, qué es el orquestador, cómo trabaja por dentro y cómo sacarle el máximo partido. Consulta también el [`README.es.md`](../README.es.md) ([English](../README.md)); el comportamiento efectivo lo determina `orquestar.mjs` y la configuración utilizada.
 

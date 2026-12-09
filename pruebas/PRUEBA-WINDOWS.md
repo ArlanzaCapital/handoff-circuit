@@ -1,6 +1,6 @@
 # Prueba del orquestador en Windows
 
-Comprobaciones manuales del candidato 3.0.0 con Claude Code y Codex reales. Usa un repositorio desechable, CLI y configuración de confianza y un entorno sin credenciales ni datos ajenos a la prueba. Separa la configuración y las credenciales que sí necesites para el ejercicio. El worktree separa copias de trabajo. Los comandos y las CLI pueden heredar el entorno y acceder a recursos externos al repositorio de prueba. Consulta la [política de confianza y los límites](../README.es.md#seguridad-y-limitaciones-conocidas).
+Protocolo de comprobaciones manuales de 3.0.0 con Claude Code y Codex reales, no evidencia de que se hayan superado. Los ensayos Windows nativo/Codex publicados terminaron en STOP. No ejecutar el protocolo sin autorización específica; consultar primero el [plan de validación pendiente](../docs/VALIDACION-3.0.0.md). Usa un repositorio desechable, CLI y configuración de confianza y un entorno sin credenciales ni datos ajenos a la prueba. Separa la configuración y las credenciales que sí necesites para el ejercicio. El worktree separa copias de trabajo. Los comandos y las CLI pueden heredar el entorno y acceder a recursos externos al repositorio de prueba. Consulta la [política de confianza y los límites](../README.es.md#seguridad-y-limitaciones-conocidas).
 
 Tiempo estimado: 45–60 min. Consumo: unas 12–15 ejecuciones de agente, todas sobre un archivo de cinco líneas.
 

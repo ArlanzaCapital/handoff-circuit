@@ -1,6 +1,6 @@
 # Migración de A4
 
-El candidato 3.0.0 incorpora los controles descritos aquí. La publicación está pendiente. Consulta el [historial de cambios](../CHANGELOG.md).
+La versión publicada 3.0.0 incorpora los controles descritos aquí; la validación integral con CLI reales sigue pendiente. Consulta el [historial de cambios](../CHANGELOG.md).
 
 - **Packets de revisión.** Si un packet anterior dependía del comando de preparación, añade `preparar_revision: true` a su cabecera. La opción admite un único booleano literal sin comillas y su valor por defecto es `false`. Los tests configurados siguen ejecutándose y pueden invocar código del candidato. Si necesitan dependencias, revisa su preparación antes de volver a ejecutar el packet.
 - **Investigación.** El control preventivo del worktree puede devolver STOP antes del investigador. La preparación y los tests configurados se omiten.
