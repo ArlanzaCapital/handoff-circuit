@@ -1,6 +1,6 @@
 # Contributing to HandoffCircuit
 
-Thank you for helping make AI-assisted engineering easier to inspect and reproduce. Contributions in English or Spanish are welcome. HandoffCircuit is a lightweight Node.js tool for coordinating coding agents; it is not an autonomous security boundary.
+Thank you for helping make AI-assisted engineering easier to inspect and reproduce. Contributions in English or Spanish are welcome. Maintainer roadmap issues are normally written in Spanish; PR titles and commit messages preferably use English. Core adoption documentation is maintained in English and Spanish. Historical records and contractual packet/report keys are preserved. HandoffCircuit is a lightweight Node.js tool for coordinating coding agents; it is not an autonomous security boundary.
 
 ## Start with the problem
 
